@@ -4056,7 +4056,7 @@ async function runChatGptReply(message) {
         }
         const overflow = finishedSteps > 80 ? `\n-# ${finishedSteps - 80} additional steps finished.` : "";
         const runningLine = running ? `\n-# Running ${running}` : "";
-        const content = (["Working", ...progressLines].map(line => `-# ${line}`).join("\n") + overflow).slice(0, 2000 - runningLine.length) + runningLine;
+        const content = (["Working", ...progressLines].map(line => typeof line === "object" ? line.commentary : `-# ${line}`).join("\n") + overflow).slice(0, 2000 - runningLine.length) + runningLine;
         try {
             if (workingMessage) {
                 await workingMessage.edit({ content, allowedMentions: { parse: [] } });
