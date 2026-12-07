@@ -4081,10 +4081,29 @@ async function runChatGptReply(message) {
         if (!Array.isArray(response.output)) { break; }
 
         let executedAnyTool = false;
+        const hasToolCalls = response.output.some(item => item?.type === "function_call");
 
         for (const item of response.output) {
             if (item?.type === "reasoning") {
                 conversation.push(item);
+                continue;
+            }
+
+            // Show public assistant commentary alongside progress, never reasoning.
+            // Text-only rounds remain final replies and are rendered below.
+            if (item?.type === "message" && item.role === "assistant" && hasToolCalls) {
+                conversation.push(item);
+                const commentary = (Array.isArray(item.content) ? item.content : [])
+                    .filter(part => part?.type === "output_text")
+                    .map(part => part.text || "")
+                    .join("\n")
+                    .trim();
+                if (commentary) {
+                    if (progressLines.length < 80) {
+                        progressLines.push({ commentary });
+                    }
+                    await updateWorkingMessage();
+                }
                 continue;
             }
 
