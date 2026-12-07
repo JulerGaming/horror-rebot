@@ -2026,7 +2026,7 @@ async function runChatGptReply(message) {
         try {
             const recent = await message.channel.messages.fetch({ limit: 30, before: message.id });
             const recovered = [...recent.values()]
-                .filter((item) => item.content && !item.content.startsWith("!") &&
+                .filter((item) => (item.content || item.attachments.size > 0) && !item.content.startsWith("!") &&
                     (item.author.id === message.author.id ||
                         (item.author.id === client.user.id && item.reference?.messageId &&
                             !item.content.startsWith("-# Working"))))
@@ -2041,7 +2041,17 @@ async function runChatGptReply(message) {
                                 id: item.id,
                                 channelId: item.channelId,
                                 authorId: item.author.id,
-                                content: item.content
+                                content: item.content,
+                                // Match live-message metadata; URLs may expire.
+                                attachments: [...item.attachments.values()].map((attachment) => ({
+                                    id: attachment.id,
+                                    url: attachment.url,
+                                    filename: attachment.name,
+                                    contentType: attachment.contentType,
+                                    size: attachment.size,
+                                    channelId: item.channelId,
+                                    messageId: item.id
+                                }))
                             },
                             author: {
                                 id: item.author.id,
