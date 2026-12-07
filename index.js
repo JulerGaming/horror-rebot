@@ -2505,35 +2505,25 @@ async function runChatGptReply(message) {
                 return "(Denied) The owner rejected the edit; nothing was changed.";
             }
 
-            // Approved -> apply the change to disk now.
-            try {
-                const stillExists = fs.existsSync(absPath);
-                let updated;
-                if (oldString === "") {
-                    const current = stillExists ? fs.readFileSync(absPath, "utf-8") : "";
-                    updated = current ? current + newString : newString;
-                } else {
-                    if (!stillExists) {
-                        await interaction.update({ content: `⚠️ Could not apply: \`${filePath}\` no longer exists.`, components: [] }).catch(() => { });
-                        return "(Error) Approved, but the file no longer exists; edit not applied.";
+            // Queue approved writes until the final reply is delivered.
+            await interaction.update({ content: `Approved edit to ${filePath}; waiting for final reply.`, components: [] });
+            approvedCodeEdits.push(async () => {
+                try {
+                    const exists = fs.existsSync(absPath);
+                    const current = exists ? fs.readFileSync(absPath, "utf-8") : "";
+                    if (oldString !== "" && (!exists || current.split(oldString).length - 1 !== 1)) {
+                        throw new Error("Original text changed or is not unique; edit not applied.");
                     }
-                    const current = fs.readFileSync(absPath, "utf-8");
-                    if (!current.includes(oldString)) {
-                        await interaction.update({ content: `⚠️ Could not apply: the original text in \`${filePath}\` changed since the proposal.`, components: [] }).catch(() => { });
-                        return "(Error) Approved, but the file changed since the proposal; edit not applied.";
-                    }
-                    updated = current.replace(oldString, newString);
+                    const updated = oldString === "" ? current + newString : current.replace(oldString, newString);
+                    fs.mkdirSync(path.dirname(absPath), { recursive: true });
+                    fs.writeFileSync(absPath, updated, "utf-8");
+                    await sent.edit({ content: `Applied edit to ${filePath}. Restart or sync to load it.`, components: [] }).catch(() => {});
+                } catch (err) {
+                    console.error("Deferred edit failed:", err);
+                    await sent.edit({ content: `Failed to apply edit to ${filePath}: ${err.message}`, components: [] }).catch(() => {});
                 }
-                fs.mkdirSync(path.dirname(absPath), { recursive: true });
-                fs.writeFileSync(absPath, updated, "utf-8");
-                console.log(`[CodeEdit] Owner approved & applied edit to ${filePath}`);
-                await interaction.update({ content: `✅ Applied edit to \`${filePath}\`.`, components: [] }).catch(() => { });
-                return `(Success) The owner approved the edit and it was applied to ${filePath}.`;
-            } catch (err) {
-                console.error("[CodeEdit] Failed to apply edit:", err);
-                await interaction.update({ content: `⚠️ Failed to apply edit to \`${filePath}\`: ${err?.message || String(err)}`, components: [] }).catch(() => { });
-                return `(Error) Approved but failed to write the file. ${err?.message || String(err)}`;
-            }
+            });
+            return `(Approved, queued) Edit to ${filePath} is NOT applied yet. It will apply only after successful final reply delivery. Do not claim it is applied or live.`;
         },
         git_sync: async (args, { message }) => {
             console.log("AI ran git_sync");
