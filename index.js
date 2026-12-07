@@ -2144,7 +2144,19 @@ async function runChatGptReply(message) {
     history.push({
         role: "user",
         content: JSON.stringify({
-            message: message,
+            message: {
+                ...message.toJSON(),
+                // Preserve metadata, not just attachment IDs. Signed URLs expire.
+                attachments: [...message.attachments.values()].map((attachment) => ({
+                    id: attachment.id,
+                    url: attachment.url,
+                    filename: attachment.name,
+                    contentType: attachment.contentType,
+                    size: attachment.size,
+                    channelId: message.channelId,
+                    messageId: message.id
+                }))
+            },
             author: message.author,
             channel: message.channel
         })
