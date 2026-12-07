@@ -4317,6 +4317,8 @@ async function runChatGptReply(message) {
         }
     }
 
+    for (const applyEdit of approvedCodeEdits.splice(0)) await applyEdit();
+
     // ===== JOIN VOICE CHANNEL FOR TTS REPLY IF USER IS IN VOICE =====
     if (shouldUseVoiceTts && audioBuffer) {
         try {
