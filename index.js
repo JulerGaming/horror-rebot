@@ -4275,7 +4275,7 @@ async function runChatGptReply(message) {
 
     // ====== SEND TEXT ======
     const sendFinalText = async (content) => {
-        const payload = { content, files, allowedMentions: { parse: [] } };
+        const payload = { content, files, allowedMentions: { parse: [], users: [message.author.id], repliedUser: false } };
         if (workingMessage) {
             try {
                 await workingMessage.edit(payload);
@@ -4286,7 +4286,8 @@ async function runChatGptReply(message) {
         }
         await message.reply(payload);
     };
-    const finalText = workStartedAt === null ? replyText :
+    const addressedReply = `<@${message.author.id}>\n${replyText}`;
+    const finalText = workStartedAt === null ? addressedReply :
         `-# Worked for ${Math.round((Date.now() - workStartedAt) / 1000)} seconds\n${replyText}`;
     if (finalText.length <= 2000) {
         await sendFinalText(finalText);
