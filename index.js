@@ -4278,7 +4278,7 @@ async function runChatGptReply(message) {
 
     // ====== SEND TEXT ======
     const sendFinalText = async (content) => {
-        const payload = { content, files, allowedMentions: { parse: [], users: [message.author.id], repliedUser: false } };
+        const payload = { content, files, allowedMentions: { parse: [], users: [message.author.id, client.user.id], repliedUser: false } };
         if (workingMessage) {
             try {
                 await workingMessage.edit(payload);
@@ -4289,9 +4289,14 @@ async function runChatGptReply(message) {
         }
         await message.reply(payload);
     };
-    const addressedReply = `<@${message.author.id}>\n${replyText}`;
+    const safeReplyText = replyText
+        .replace(/<@!?(\d+)>/g, (mention, id) =>
+            [message.author.id, client.user.id].includes(id) ? mention : `user ${id}`)
+        .replace(/<@&(\d+)>/g, (_, id) => `role ${id}`)
+        .replace(/@(everyone|here)\b/gi, '@\u200b$1');
+    const addressedReply = `<@${message.author.id}>\n${safeReplyText}`;
     const finalText = workStartedAt === null ? addressedReply :
-        `-# Worked for ${Math.round((Date.now() - workStartedAt) / 1000)} seconds\n${replyText}`;
+        `-# Worked for ${Math.round((Date.now() - workStartedAt) / 1000)} seconds\n${addressedReply}`;
     if (finalText.length <= 2000) {
         await sendFinalText(finalText);
     } else {
@@ -4315,7 +4320,7 @@ async function runChatGptReply(message) {
             remaining = remaining.slice(chunk.length).trimStart();
         }
 
-        await message.reply(chunks[0]);
+        await sendFinalText(chunks[0]);
         for (let i = 1; i < chunks.length; i++) {
             await message.channel.send({ content: chunks[i], files, allowedMentions: { parse: [] } });
         }
