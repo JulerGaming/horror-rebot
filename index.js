@@ -50,6 +50,9 @@ process.on("warning", (warning) => {
 
 const fs = require("fs");
 
+const persistentCodeEdits = require("./persistent-code-edits");
+persistentCodeEdits.recover();
+
 // Persist channel/DM context locally; never commit this file.
 const chatMemoryPath = path.join(__dirname, "memory.json");
 let chatMemoryWritable = true;
@@ -2505,25 +2508,25 @@ async function runChatGptReply(message) {
                 return "(Denied) The owner rejected the edit; nothing was changed.";
             }
 
-            // Queue approved writes until the final reply is delivered.
-            await interaction.update({ content: `Approved edit to ${filePath}; waiting for final reply.`, components: [] });
+            // Only owner-approved edits enter the durable journal.
+            await interaction.deferUpdate();
+            try {
+                persistentCodeEdits.enqueue({ id: editId, filePath, oldString, newString });
+            } catch (err) {
+                await sent.edit({ content: `Could not save approved edit to ${filePath}: ${err.message}`, components: [] }).catch(() => {});
+                return `(Error) Approved edit was NOT queued or applied: ${err.message}`;
+            }
+            await sent.edit({ content: `Approved edit to ${filePath} saved to disk; waiting for final reply or restart recovery.`, components: [] }).catch(() => {});
             approvedCodeEdits.push(async () => {
                 try {
-                    const exists = fs.existsSync(absPath);
-                    const current = exists ? fs.readFileSync(absPath, "utf-8") : "";
-                    if (oldString !== "" && (!exists || current.split(oldString).length - 1 !== 1)) {
-                        throw new Error("Original text changed or is not unique; edit not applied.");
-                    }
-                    const updated = oldString === "" ? current + newString : current.replace(oldString, newString);
-                    fs.mkdirSync(path.dirname(absPath), { recursive: true });
-                    fs.writeFileSync(absPath, updated, "utf-8");
+                    persistentCodeEdits.apply(editId);
                     await sent.edit({ content: `Applied edit to ${filePath}. Restart or sync to load it.`, components: [] }).catch(() => {});
                 } catch (err) {
                     console.error("Deferred edit failed:", err);
-                    await sent.edit({ content: `Failed to apply edit to ${filePath}: ${err.message}`, components: [] }).catch(() => {});
+                    await sent.edit({ content: `Failed to apply edit to ${filePath}: ${err.message}. Saved for recovery/review.`, components: [] }).catch(() => {});
                 }
             });
-            return `(Approved, queued) Edit to ${filePath} is NOT applied yet. It will apply only after successful final reply delivery. Do not claim it is applied or live.`;
+            return `(Approved, saved to disk) Edit to ${filePath} is NOT applied yet. It will apply after successful final reply delivery, or be recovered on restart. Do not claim it is applied or live.`;
         },
         git_sync: async (args, { message }) => {
             console.log("AI ran git_sync");
