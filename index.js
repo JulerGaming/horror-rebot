@@ -2180,6 +2180,9 @@ async function runChatGptReply(message) {
     // Preserve the incoming message even if a restart interrupts the reply.
     saveChatMemory();
 
+    // Approved edits are scoped to this reply; failed delivery never applies them.
+    const approvedCodeEdits = [];
+
     // ====== SERVER-SIDE FUNCTIONS (OPENAI TOOL CALLING) ======
     const serverFunctionHandlers = {
         do_nothing: async () => {
