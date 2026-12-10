@@ -176,3 +176,6 @@ dist
 
 # Issues
 public/issues.txt
+
+# Browser
+/browser/
