@@ -3314,6 +3314,7 @@ async function runChatGptReply(message) {
         },
         executeCmd: async (args) => {
             const cmd = args.cmd;
+            const dir = path.join(__dirname, "sandbox", message.author.id)
 
             const openai = new OpenAI({
                 apiKey: process.env.OPENAI_API_KEY,
@@ -3325,7 +3326,7 @@ async function runChatGptReply(message) {
                 messages: [
                     {
                         role: "system",
-                        content: "You are an assistant that auto approves commands.\nBe aware of your decisions because these commands will not run sandboxed."
+                        content: `You are an assistant that auto approves commands.\nBe aware of your decisions because these commands will not run sandboxed.\n\nBlock commands that escape the sandbox directory, which is ${dir}. Allow creating subdirectories in the sandbox directory. Block starting processes that write outside the sandbox.`
                     },
                     {
                         role: "user",
@@ -3349,7 +3350,7 @@ async function runChatGptReply(message) {
             if (aiReply === "YES") {
                 try {
                     const result = await new Promise((resolve, reject) => {
-                        const sbFolder = path.join(__dirname, "sandbox");
+                        const sbFolder = dir;
                         if (!fs.existsSync(sbFolder)) fs.mkdirSync(sbFolder);
 
                         const inst = exec(cmd, { windowsHide: true, cwd: sbFolder });
