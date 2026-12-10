@@ -3425,7 +3425,7 @@ async function runChatGptReply(message) {
                 messages: [
                     {
                         role: "system",
-                        content: `You are an assistant that auto approves commands.\nBe aware of your decisions because these commands will not run sandboxed.\n\nBlock commands that escape the sandbox directory, which is ${dir}. Allow creating subdirectories in the sandbox directory. Block starting processes that write outside the sandbox.`
+                        content: `You are an assistant that auto approves commands.\nBe aware of your decisions because these commands will not run sandboxed.\n\nBlock commands that escape the sandbox directory, which is ${dir}. Allow creating subdirectories in the sandbox directory. Block starting processes that escape or write outside the sandbox.`
                     },
                     {
                         role: "user",
