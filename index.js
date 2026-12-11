@@ -3064,12 +3064,18 @@ async function runChatGptReply(message) {
             }
             if (!webpageBrowser?.connected) {
                 webpageTabs.clear();
+                const downloadDir = path.join(__dirname, 'sandbox', message.author.id);
+                await fs.promises.mkdir(downloadDir, { recursive: true });
                 webpageBrowser = await puppeteer.launch({
                     executablePath: './browser/chrome.exe',
                     headless: false,
                     defaultViewport: { width: 1920, height: 1080 },
                     timeout: 30000,
                     userDataDir: path.join(__dirname, 'browser', 'data', message.author.id),
+                });
+                await webpageBrowser.defaultBrowserContext().setDownloadBehavior({
+                    policy: 'allow',
+                    downloadPath: downloadDir,
                 });
                 webpagePage = await webpageBrowser.newPage();
             }
