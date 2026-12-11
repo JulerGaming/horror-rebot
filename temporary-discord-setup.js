@@ -32,7 +32,9 @@ function registerTemporaryDiscordSetup(app, express, envPath) {
     let saved = false;
     const secureHeaders = (req, res, next) => {
         res.setHeader('Cache-Control', 'no-store');
-        res.setHeader('Referrer-Policy', 'no-referrer');
+        // Native form POSTs need their same-origin Origin header for CSRF checks.
+        // no-referrer turns it into "null", rejecting legitimate submissions.
+        res.setHeader('Referrer-Policy', 'same-origin');
         res.setHeader('X-Robots-Tag', 'noindex, nofollow');
         res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
         next();
