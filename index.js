@@ -3069,7 +3069,7 @@ async function runChatGptReply(message) {
                 webpageBrowser = await puppeteer.launch({
                     executablePath: './browser/chrome.exe',
                     headless: false,
-                    defaultViewport: { width: 1920, height: 1080 },
+                    defaultViewport: { width: 1280, height: 720 },
                     timeout: 30000,
                     userDataDir: path.join(__dirname, 'browser', 'data', message.author.id),
                 });
