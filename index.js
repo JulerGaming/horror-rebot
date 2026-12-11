@@ -3871,7 +3871,7 @@ async function runChatGptReply(message) {
         {
             type: "function",
             name: "list_server_files",
-            description: "List every file in the app (the project), recursively, as paths relative to the project root. Available to anyone. The dependency and version-control folders (node_modules, .git) are excluded since they aren't part of the app. Use this to discover what files exist before reading or editing them.",
+            description: "List project files recursively as paths relative to the project root. Available to anyone. Excludes dependencies, version control, browser profiles, caches, logs, screenshot galleries, runtime data and secrets. Use this to discover source files before reading or editing them.",
             strict: true,
             parameters: {
                 type: "object",
@@ -3883,7 +3883,7 @@ async function runChatGptReply(message) {
         {
             type: "function",
             name: "search_server_code",
-            description: "Search the app's source code for a text snippet (case-insensitive substring). Available to anyone. Returns matching 'path:line: text' results so you can jump straight to the relevant code instead of reading whole files. PREFER this to locate code (a function name, a string, a variable) before reading a line range or proposing an edit — index.js is very large, so do NOT scan it chunk by chunk. Excludes node_modules, .git and secret env files.",
+            description: "Search the app's source code for a text snippet (case-insensitive substring). Available to anyone. Returns matching 'path:line: text' results so you can jump straight to the relevant code instead of reading whole files. PREFER this to locate code before reading a line range or proposing an edit. Searches text source/configuration files only; excludes dependencies, version control, browser profiles, caches, logs, screenshot galleries, runtime data, secrets and binary files.",
             strict: true,
             parameters: {
                 type: "object",
