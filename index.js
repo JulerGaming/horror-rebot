@@ -3087,6 +3087,21 @@ async function runChatGptReply(message) {
                 webpageTabs.clear();
                 const downloadDir = path.join(__dirname, 'sandbox', message.author.id);
                 await fs.promises.mkdir(downloadDir, { recursive: true });
+                const profileDir = path.join(__dirname, 'browser', 'data', message.author.id, 'Default');
+                const preferencesPath = path.join(profileDir, 'Preferences');
+                await fs.promises.mkdir(profileDir, { recursive: true });
+                let preferences = {};
+                try {
+                    preferences = JSON.parse(await fs.promises.readFile(preferencesPath, 'utf8'));
+                } catch (error) {
+                    // Never overwrite existing preferences if reading or parsing fails.
+                    if (error.code !== 'ENOENT') throw error;
+                }
+                // Chrome: On startup > Open the New Tab page (5), not restore (1).
+                preferences.session = { ...preferences.session, restore_on_startup: 5 };
+                const temporaryPreferencesPath = `${preferencesPath}.startup.tmp`;
+                await fs.promises.writeFile(temporaryPreferencesPath, JSON.stringify(preferences), 'utf8');
+                await fs.promises.rename(temporaryPreferencesPath, preferencesPath);
                 webpageBrowser = await puppeteer.launch({
                     executablePath: './browser/chrome.exe',
                     headless: false,
