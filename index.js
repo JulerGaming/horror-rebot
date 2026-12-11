@@ -2095,7 +2095,7 @@ async function runChatGptReply(message) {
         baseURL: "http://192.168.50.19:5001/v1"
     });
 
-    const model = "gpt-oss-20b";
+    const model = "gpt-6-astra";
 
     // ====== FETCH USER INFO ======
     let member;
