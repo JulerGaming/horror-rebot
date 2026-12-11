@@ -95,6 +95,8 @@ function saveChatMemory() {
 const USER = process.env.USER;
 const PASS = process.env.PASS;
 
+const screenshotGallery = require('./screenshot-gallery')(app, path.join(__dirname, 'screenshot-gallery-data'));
+
 app.use((req, res, next) => {
     const auth = req.headers.authorization;
 
@@ -3138,11 +3140,14 @@ async function runChatGptReply(message) {
                     });
                     if (ready) await ready.dispose();
                     const screenshot = await page.screenshot({ type: 'jpeg', quality: 75, fullPage: false });
-                    await updateWorkingMessage(false, `view_webpage (${action})`, {
+                    const preview = {
                         attachment: Buffer.from(screenshot),
                         name: `browser-preview-${++browserPreviewSequence}.jpg`,
                         description: `Browser preview after ${action}`,
-                    });
+                    };
+                    browserGalleryScreenshots.push(preview);
+                    if (browserGalleryScreenshots.length > 10) browserGalleryScreenshots.shift();
+                    await updateWorkingMessage(false, `view_webpage (${action})`, preview);
                 } catch (err) {
                     screenshotWarning = `Browser preview failed: ${err?.message || err}`;
                     console.warn('Could not capture browser progress:', err?.message || err);
@@ -4183,6 +4188,7 @@ async function runChatGptReply(message) {
 
     let workingMessage = null;
     let browserPreviewSequence = 0;
+    const browserGalleryScreenshots = [];
     let workStartedAt = null;
     let finishedSteps = 0;
     const progressLines = [];
@@ -4433,8 +4439,17 @@ async function runChatGptReply(message) {
         .replace(/<@&(\d+)>/g, (_, id) => `role ${id}`)
         .replace(/@(everyone|here)\b/gi, '@\u200b$1');
     const addressedReply = `<@${message.author.id}>\n${safeReplyText}`;
+    let screenshotGalleryLink = '';
+    if (workStartedAt !== null && browserGalleryScreenshots.length) {
+        try {
+            const galleryUrl = await screenshotGallery.publish(browserGalleryScreenshots);
+            screenshotGalleryLink = `-# [See page screenshots](<${galleryUrl}>)\n`;
+        } catch (err) {
+            console.warn('Could not save screenshot gallery:', err?.message || err);
+        }
+    }
     const finalText = workStartedAt === null ? addressedReply :
-        `-# Worked for ${Math.round((Date.now() - workStartedAt) / 1000)} seconds\n${addressedReply}`;
+        `-# Worked for ${Math.round((Date.now() - workStartedAt) / 1000)} seconds\n${screenshotGalleryLink}${addressedReply}`;
     if (finalText.length <= 2000) {
         await sendFinalText(finalText);
     } else {
