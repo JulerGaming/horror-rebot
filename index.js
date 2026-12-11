@@ -22,6 +22,21 @@ function isProtectedSecretFile(relPathLower) {
     return base === ".env" || base.startsWith(".env.") || base === "memory.json" || base === "memory.json.tmp";
 }
 
+// Runtime data is not source code and can contain browser sessions or private screenshots.
+const CODE_TOOL_EXCLUDED_DIRS = new Set([
+    '.git', 'node_modules', 'browser', 'cache', '.cache', 'temp', 'logs',
+    'screenshot-gallery-data', 'sandbox', 'image-generation-usage',
+]);
+function isExcludedCodePath(relativePath) {
+    const normalized = relativePath.replace(/\\/g, '/').toLowerCase();
+    return normalized.split('/').some(part => CODE_TOOL_EXCLUDED_DIRS.has(part)) ||
+        isProtectedSecretFile(normalized) || normalized.endsWith('.log');
+}
+const CODE_SEARCH_TEXT_EXTENSIONS = new Set([
+    '.js', '.cjs', '.mjs', '.jsx', '.ts', '.tsx', '.json', '.html', '.css', '.scss',
+    '.md', '.txt', '.yaml', '.yml', '.toml', '.xml', '.svg', '.sh', '.ps1', '.bat',
+]);
+
 // Build a readable diff-style preview of a proposed edit for the approval DM. Rendered
 // inside a ```diff code block, so removed lines show red and added lines show green.
 function buildEditPreview(filePath, oldString, newString) {
@@ -2223,7 +2238,7 @@ async function runChatGptReply(message) {
                 return "(Error) filePath escapes the project directory.";
             }
             const rel = path.relative(root, absPath).replace(/\\/g, "/").toLowerCase();
-            if (rel.startsWith(".git/") || rel.startsWith("node_modules/") || isProtectedSecretFile(rel)) {
+            if (isExcludedCodePath(rel)) {
                 return "(Error) Reading that file is not allowed.";
             }
 
@@ -2234,7 +2249,7 @@ async function runChatGptReply(message) {
                 // List directory contents instead of trying to read it as a file.
                 // Hide secret env files so they aren't even visible.
                 const entries = fs.readdirSync(absPath, { withFileTypes: true })
-                    .filter((e) => !isProtectedSecretFile(e.name.toLowerCase()))
+                    .filter((e) => !e.isSymbolicLink() && !isExcludedCodePath(`${rel}/${e.name}`))
                     .map((e) => (e.isDirectory() ? `${e.name}/` : e.name));
                 return `(Directory) ${filePath}\n${entries.join("\n")}`;
             }
@@ -2281,7 +2296,7 @@ async function runChatGptReply(message) {
                 return "(Error) filePath escapes the project directory.";
             }
             const rel = path.relative(root, absPath).replace(/\\/g, "/").toLowerCase();
-            if (rel.startsWith(".git/") || rel.startsWith("node_modules/") || isProtectedSecretFile(rel)) {
+            if (isExcludedCodePath(rel)) {
                 return "(Error) Reading that file is not allowed.";
             }
 
@@ -2327,7 +2342,6 @@ async function runChatGptReply(message) {
             // Open to everyone. Recursively lists every file in the project, skipping the
             // dependency/VCS dirs (node_modules, .git) since those aren't "the app".
             const root = path.resolve(__dirname);
-            const SKIP_DIRS = new Set(["node_modules", ".git"]);
             const MAX_FILES = 2000;
             const results = [];
             let truncated = false;
@@ -2345,11 +2359,11 @@ async function runChatGptReply(message) {
                     if (results.length >= MAX_FILES) { truncated = true; return; }
                     // isDirectory() is false for symlinks, so symlinked dirs aren't followed (no loops).
                     if (e.isDirectory()) {
-                        if (SKIP_DIRS.has(e.name)) { continue; }
+                        if (isExcludedCodePath(path.relative(root, path.join(dir, e.name)))) { continue; }
                         walk(path.join(dir, e.name));
                     } else if (e.isFile()) {
                         const relFile = path.relative(root, path.join(dir, e.name)).replace(/\\/g, "/");
-                        if (isProtectedSecretFile(relFile.toLowerCase())) { continue; } // never expose secret env files
+                        if (isExcludedCodePath(relFile)) { continue; }
                         results.push(relFile);
                     }
                 }
@@ -2363,7 +2377,7 @@ async function runChatGptReply(message) {
                 body = body.slice(0, MAX_CHARS) + "\n... (more files omitted)";
                 truncated = true;
             }
-            const header = `(Project files: ${results.length}${truncated ? `, truncated` : ""}; node_modules and .git are excluded)`;
+            const header = `(Project files: ${results.length}${truncated ? `, truncated` : ""}; dependencies, browser profiles, caches, logs, runtime data and secrets are excluded)`;
             return `${header}\n${body}`;
         },
         search_server_code: async (args, { message }) => {
@@ -2379,7 +2393,6 @@ async function runChatGptReply(message) {
             const needle = query.toLowerCase();
 
             const root = path.resolve(__dirname);
-            const SKIP_DIRS = new Set(["node_modules", ".git"]);
             const MAX_FILES_SCANNED = 2000;
             const MAX_MATCHES = 60;
             const matches = [];
@@ -2398,17 +2411,23 @@ async function runChatGptReply(message) {
                 for (const e of entries) {
                     if (matches.length >= MAX_MATCHES || scanned >= MAX_FILES_SCANNED) { truncated = true; return; }
                     if (e.isDirectory()) {
-                        if (SKIP_DIRS.has(e.name)) { continue; }
+                        if (isExcludedCodePath(path.relative(root, path.join(dir, e.name)))) { continue; }
                         walk(path.join(dir, e.name));
                     } else if (e.isFile()) {
                         const abs = path.join(dir, e.name);
                         const relFile = path.relative(root, abs).replace(/\\/g, "/");
-                        if (isProtectedSecretFile(relFile.toLowerCase())) { continue; } // never search secret env files
+                        if (isExcludedCodePath(relFile)) { continue; }
+                        if (!CODE_SEARCH_TEXT_EXTENSIONS.has(path.extname(e.name).toLowerCase()) &&
+                            !['.gitignore', 'dockerfile', 'makefile'].includes(e.name.toLowerCase())) { continue; }
                         let stat;
                         try { stat = fs.statSync(abs); } catch { continue; }
                         if (stat.size > 2 * 1024 * 1024) { continue; } // skip very large/binary files
                         let content;
-                        try { content = fs.readFileSync(abs, "utf-8"); } catch { continue; }
+                        try {
+                            const bytes = fs.readFileSync(abs);
+                            if (bytes.includes(0)) { continue; }
+                            content = bytes.toString('utf-8');
+                        } catch { continue; }
                         scanned++;
                         const lines = content.split("\n");
                         for (let i = 0; i < lines.length; i++) {
@@ -2454,7 +2473,7 @@ async function runChatGptReply(message) {
                 return "(Error) filePath escapes the project directory.";
             }
             const rel = path.relative(root, absPath).replace(/\\/g, "/").toLowerCase();
-            if (rel.startsWith(".git/") || rel.startsWith("node_modules/") || isProtectedSecretFile(rel)) {
+            if (isExcludedCodePath(rel)) {
                 return "(Error) Editing that file is not allowed.";
             }
 
