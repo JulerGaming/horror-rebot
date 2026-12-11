@@ -2092,7 +2092,7 @@ async function runChatGptReply(message) {
 
     // ====== OPENAI ======
     const openai = new OpenAI({
-        baseURL: "http://192.168.50.19:5001/v1"
+        apiKey: process.env.OPENAI_API_KEY
     });
 
     const model = "gpt-6-astra";
