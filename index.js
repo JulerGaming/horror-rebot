@@ -4442,7 +4442,7 @@ async function runChatGptReply(message) {
     let screenshotGalleryLink = '';
     if (workStartedAt !== null && browserGalleryScreenshots.length) {
         try {
-            const galleryUrl = await screenshotGallery.publish(browserGalleryScreenshots);
+            const galleryUrl = await screenshotGallery.publish(browserGalleryScreenshots, message.author.id);
             screenshotGalleryLink = `-# [See page screenshots](<${galleryUrl}>)\n`;
         } catch (err) {
             console.warn('Could not save screenshot gallery:', err?.message || err);
