@@ -31,10 +31,7 @@ module.exports = function createScreenshotGallery(app, directory) {
         if (!tokenPattern.test(token)) return null;
         try {
             const gallery = JSON.parse(await fs.readFile(fileFor(token), 'utf8'));
-            if (gallery.expiresAt <= Date.now()) {
-                await fs.unlink(fileFor(token));
-                return null;
-            }
+            // Retain galleries indefinitely, including those with legacy expiry timestamps.
             return gallery;
         } catch (err) {
             if (err.code !== 'ENOENT') console.warn('Could not read screenshot gallery:', err.code || err.message);
@@ -108,7 +105,7 @@ module.exports = function createScreenshotGallery(app, directory) {
         if (!userId) return res.redirect(`/page-screenshots-login/${req.params.token}`);
         if (!gallery.ownerId || gallery.ownerId !== userId) return res.sendStatus(403);
         const figures = gallery.screenshots.map((shot, index) => `<figure><figcaption>${index + 1}. ${escapeHtml(shot.description)}</figcaption><a href="/page-screenshots/${req.params.token}/${index}.jpg"><img loading="lazy" src="/page-screenshots/${req.params.token}/${index}.jpg" alt="${escapeHtml(shot.description)}"></a></figure>`).join('');
-        res.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page screenshots · Bismuth Assistant</title><style>body{margin:0 auto;padding:32px 20px;max-width:1280px;background:#11141b;color:#eef0f6;font:16px system-ui}p{color:#b9c1d2}figure{margin:28px 0}figcaption{margin-bottom:10px}img{display:block;max-width:100%;height:auto;border:1px solid #384052;border-radius:10px}</style></head><body><h1>Page screenshots</h1><p>Latest ${gallery.screenshots.length} screenshots from this reply. This link expires ${escapeHtml(new Date(gallery.expiresAt).toISOString())}. Only your Discord account can access this gallery.</p>${figures}</body></html>`);
+        res.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page screenshots · Bismuth Assistant</title><style>body{margin:0 auto;padding:32px 20px;max-width:1280px;background:#11141b;color:#eef0f6;font:16px system-ui}p{color:#b9c1d2}figure{margin:28px 0}figcaption{margin-bottom:10px}img{display:block;max-width:100%;height:auto;border:1px solid #384052;border-radius:10px}</style></head><body><h1>Page screenshots</h1><p>Latest ${gallery.screenshots.length} screenshots from this reply. This gallery has no automatic expiration. Only your Discord account can access this gallery.</p>${figures}</body></html>`);
     });
     app.get('/page-screenshots/:token/:image', async (req, res) => {
         headers(res);
@@ -142,7 +139,7 @@ module.exports = function createScreenshotGallery(app, directory) {
             if (!screenshots.length) return null;
             if (!/^\d+$/.test(ownerId)) throw new Error('Gallery requires the initiating Discord user ID');
             const token = randomBytes(24).toString('hex');
-            const gallery = { ownerId, expiresAt: Date.now() + LIFETIME, screenshots: screenshots.slice(-10).map(shot => ({
+            const gallery = { ownerId, screenshots: screenshots.slice(-10).map(shot => ({
                 description: shot.description, data: shot.attachment.toString('base64'),
             })) };
             await fs.mkdir(directory, { recursive: true });
