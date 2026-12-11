@@ -3115,19 +3115,28 @@ async function runChatGptReply(message) {
             let screenshotWarning;
             if (['navigate', 'new_tab', 'switch_tab', 'click', 'scroll', 'back'].includes(action) || page.url() !== previousUrl) {
                 try {
-                    // Do not publish a partial loading frame. Dynamic pages may never
-                    // settle, so bound the wait and skip the preview on timeout.
-                    await page.waitForNetworkIdle({ idleTime: 500, timeout: 10000 });
+                    // Background polling must not prevent a preview of a loaded page.
+                    // Still require document load, including after clicks/tab changes.
+                    await page.waitForNetworkIdle({ idleTime: 500, timeout: 3000 }).catch(err => {
+                        if (err.name !== 'TimeoutError') throw err;
+                    });
+                    const loaded = await page.waitForFunction(() => document.readyState === 'complete', { timeout: 10000 });
+                    await loaded.dispose();
                     const ready = await page.waitForFunction(() => {
-                        if (document.readyState !== 'complete' || document.fonts.status !== 'loaded') return false;
+                        if (document.fonts && document.fonts.status !== 'loaded') return false;
                         return [...document.images].every(img => {
                             const rect = img.getBoundingClientRect();
                             const visible = rect.width > 0 && rect.height > 0 && rect.bottom > 0 &&
                                 rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth;
                             return !visible || img.complete;
                         });
-                    }, { timeout: 10000 });
-                    await ready.dispose();
+                    }, { timeout: 5000 }).catch(err => {
+                        if (err.name !== 'TimeoutError') throw err;
+                        // Lazy images or third-party fonts can hang after load.
+                        // Capture the current rendered page rather than losing every preview.
+                        return null;
+                    });
+                    if (ready) await ready.dispose();
                     const screenshot = await page.screenshot({ type: 'jpeg', quality: 75, fullPage: false });
                     await updateWorkingMessage(false, `view_webpage (${action})`, {
                         attachment: Buffer.from(screenshot),
@@ -3135,7 +3144,7 @@ async function runChatGptReply(message) {
                         description: `Browser preview after ${action}`,
                     });
                 } catch (err) {
-                    screenshotWarning = 'Browser preview skipped: the page did not finish loading or screenshot capture failed.';
+                    screenshotWarning = `Browser preview failed: ${err?.message || err}`;
                     console.warn('Could not capture browser progress:', err?.message || err);
                 }
             }
@@ -4205,6 +4214,8 @@ async function runChatGptReply(message) {
             }
         } catch (err) {
             console.warn("Could not update work progress:", err?.message || err);
+            // Let the browser handler report failed uploads instead of claiming a preview was posted.
+            if (screenshot) throw err;
         }
     };
     const conversation = [systemMessage, ...history];
