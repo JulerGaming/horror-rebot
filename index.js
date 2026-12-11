@@ -2099,6 +2099,7 @@ async function runChatGptReply(message) {
 
     // ====== OPENAI ======
     const openai = new OpenAI(content);
+    if (useLocalAi) console.log("Using local AI");
 
     const model = "gpt-6-astra";
 
