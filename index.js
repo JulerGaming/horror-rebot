@@ -2090,10 +2090,17 @@ async function runChatGptReply(message) {
 
     const history = chatMemory.get(memoryKey);
 
-    // ====== OPENAI ======
-    const openai = new OpenAI({
+    const useLocalAi = true;
+    const content = !useLocalAi ?
+    {
         apiKey: process.env.OPENAI_API_KEY
-    });
+    } : 
+    {
+        baseUrl: "http://192.168.50.19:5001/v1"
+    };
+
+    // ====== OPENAI ======
+    const openai = new OpenAI(content);
 
     const model = "gpt-6-astra";
 
