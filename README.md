@@ -33,6 +33,31 @@ FISH_REFERENCE_ID=your-fish-audio-reference-id
 ```
 ## Usage
 
+### Screenshot galleries
+
+Browser previews remain visible in Discord while the bot is Working. Once it has
+Worked, it removes those attachments and adds **See page screenshots**. The gallery
+keeps the latest ten previews for 24 hours and requires Discord sign-in as the user
+who initiated that reply. Both the HTML page and image URLs enforce this check.
+
+Configure `DISCORD_CLIENT_ID` (or the existing `BOT_ID`) and
+`DISCORD_CLIENT_SECRET` in the bot's environment. Use the application's OAuth2
+client secret, not its bot token. Register this exact OAuth2 redirect URI in the
+Discord Developer Portal:
+
+`https://assistant.bismuthrr.net/page-screenshots-auth/callback`
+
+Point that HTTPS hostname to the bot's existing Express server on port 3000,
+forwarding `/page-screenshots/`, `/page-screenshots-login/`, and
+`/page-screenshots-auth/` and preserving cookies/query strings. These routes use
+Discord login; the existing admin UI retains its Basic authentication. Missing
+OAuth configuration fails closed. Gallery data is stored in the ignored
+`screenshot-gallery-data/` directory and expired files are cleaned hourly.
+Restarting the bot requires signing in again but does not erase unexpired galleries.
+
+Run the gallery authorization checks with
+`node --test tests/screenshot-gallery.test.cjs`.
+
 Run the bot:
 ```
 pm2 start ecosystem.config.js
