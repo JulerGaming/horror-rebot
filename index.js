@@ -2095,6 +2095,8 @@ async function runChatGptReply(message) {
         baseURL: "http://192.168.50.19:5001/v1"
     });
 
+    const model = "gpt-oss-20b";
+
     // ====== FETCH USER INFO ======
     let member;
     if (!message.guild) {
@@ -4207,7 +4209,7 @@ async function runChatGptReply(message) {
     // Shared request options so every round (initial + every tool follow-up) uses the
     // same model, tools and settings.
     const baseRequest = {
-        model: "gpt-6-astra",
+        model,
         tools: tools,
         text: {
             "format": {
