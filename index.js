@@ -129,9 +129,6 @@ fs.writeFileSync(path.join(pm2_logs_dir, "horror-rebot-error.log"), "", "utf-8")
 // Serve all files in "public" (including log.txt, images, CSS, etc.)
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Temporary mobile credential setup; remove after the owner confirms completion.
-require('./temporary-discord-setup').registerTemporaryDiscordSetup(app, express, path.join(__dirname, '.env'));
-
 function streamFile(filePath, type, send) {
     let lastSize = 0;
 
