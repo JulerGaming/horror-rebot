@@ -1,6 +1,6 @@
 const express = require("express");
 const app = express();
-const OpenAI = require("openai");
+const { OpenAI } = require("openai");
 const path = require("path");
 const { writeFile, link } = require("fs/promises");
 const puppeteer = require('puppeteer');
