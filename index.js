@@ -2092,7 +2092,7 @@ async function runChatGptReply(message) {
 
     // ====== OPENAI ======
     const openai = new OpenAI({
-        baseURL: "http://192.168.50.36:5001/v1"
+        baseURL: "http://localhost:5001/v1"
     });
 
     // ====== FETCH USER INFO ======
