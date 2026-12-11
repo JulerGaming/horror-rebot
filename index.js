@@ -4219,7 +4219,6 @@ async function runChatGptReply(message) {
         reasoning: {},
         max_output_tokens: 2048,
         store: true,
-        include: ["web_search_call.action.sources"]
     };
 
     let workingMessage = null;
