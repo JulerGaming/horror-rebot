@@ -3069,7 +3069,7 @@ async function runChatGptReply(message) {
                     headless: false,
                     defaultViewport: { width: 1920, height: 1080 },
                     timeout: 30000,
-                    userDataDir: path.join(__dirname, 'browser', 'data'),
+                    userDataDir: path.join(__dirname, 'browser', 'data', message.author.id),
                 });
                 webpagePage = await webpageBrowser.newPage();
             }
