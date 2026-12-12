@@ -3651,7 +3651,7 @@ async function runChatGptReply(message) {
                 );
 
                 const options = {
-                    model: "gpt-image-2.6-sunburst",
+                    model: useLocalAi ? "qwen-image-2.1-uncensored-omni-quantized": "gpt-image-2.6-sunburst",
                     prompt,
                     n: 1,
                     output_format: "png"
