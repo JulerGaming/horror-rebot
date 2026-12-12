@@ -37,6 +37,13 @@ const CODE_SEARCH_TEXT_EXTENSIONS = new Set([
     '.md', '.txt', '.yaml', '.yml', '.toml', '.xml', '.svg', '.sh', '.ps1', '.bat',
 ]);
 
+function stripModelThinking(text) {
+    return String(text || "")
+        .replace(/<think\b[^>]*>[\s\S]*?(?:<\/think\s*>|$)/gi, "")
+        .replace(/<\/think\s*>/gi, "")
+        .trim();
+}
+
 // Build a readable diff-style preview of a proposed edit for the approval DM. Rendered
 // inside a ```diff code block, so removed lines show red and added lines show green.
 function buildEditPreview(filePath, oldString, newString) {
@@ -4302,9 +4309,10 @@ async function runChatGptReply(message) {
                     .map(part => part.text || "")
                     .join("\n")
                     .trim();
-                if (commentary) {
+                const publicCommentary = stripModelThinking(commentary);
+                if (publicCommentary) {
                     if (progressLines.length < 80) {
-                        progressLines.push({ commentary });
+                        progressLines.push({ commentary: publicCommentary });
                     }
                     await updateWorkingMessage();
                 }
@@ -4407,16 +4415,19 @@ async function runChatGptReply(message) {
 
     if (Array.isArray(response.output)) {
         replyText = response.output
-            .map(o =>
-                Array.isArray(o.content)
-                    ? o.content.map(c => c?.text || "").join("")
-                    : o.text || ""
-            )
+            .filter(o => o?.type === "message" && o.role === "assistant")
+            .map(o => Array.isArray(o.content)
+                ? o.content
+                    .filter(c => c?.type === "output_text")
+                    .map(c => c.text || "")
+                    .join("")
+                : "")
             .join("\n")
             .trim();
     }
 
     replyText = replyText || response.output_text || "";
+    replyText = stripModelThinking(replyText);
 
     replyText = replyText
         .replace(`<@!${client.user.id}>`, `@${BOT_DISPLAY_NAME}`)
