@@ -3430,7 +3430,6 @@ async function runChatGptReply(message) {
             header.writeUInt16LE(16, 34);
             header.write('data', 36);
             header.writeUInt32LE(pcm.length, 40);
-            const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
             const response = await openai.chat.completions.create({
                 model: 'gpt-audio',
                 modalities: ['text'],
@@ -3449,10 +3448,6 @@ async function runChatGptReply(message) {
         },
         describe_image: async (args) => {
             const imageUrl = args.imageUrl;
-
-            const openai = new OpenAI({
-                apiKey: process.env.OPENAI_API_KEY,
-            });
 
             // create a response using a system prompt and a user prompt to ask the ai to describe the pfp
             const response = await openai.chat.completions.create({
@@ -3488,10 +3483,6 @@ async function runChatGptReply(message) {
         executeCmd: async (args) => {
             const cmd = args.cmd;
             const dir = path.join(__dirname, "sandbox", message.author.id)
-
-            const openai = new OpenAI({
-                apiKey: process.env.OPENAI_API_KEY,
-            });
 
             // create a response using a system prompt and a user prompt to ask the ai to describe the pfp
             const response = await openai.chat.completions.create({
@@ -3597,10 +3588,6 @@ async function runChatGptReply(message) {
             }
 
             try {
-                const openai = new OpenAI({
-                    apiKey: process.env.OPENAI_API_KEY
-                });
-
                 // image prompt moderation
 
                 if (userId !== "804839205309382676") {
