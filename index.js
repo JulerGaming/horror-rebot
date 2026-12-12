@@ -3322,7 +3322,6 @@ async function runChatGptReply(message) {
                 clearTimeout(frameTimer);
                 if (browser) await browser.close();
             }
-            const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
             const response = await openai.chat.completions.create({
                 model: 'gpt-5.4',
                 messages: [
@@ -3651,7 +3650,7 @@ async function runChatGptReply(message) {
                 );
 
                 const options = {
-                    model: useLocalAi ? "qwen-image-2.1-uncensored-omni-quantized": "gpt-image-2.6-sunburst",
+                    model: useLocalAi ? "qwen-image-2.1": "gpt-image-2.6-sunburst",
                     prompt,
                     n: 1,
                     output_format: "png"
