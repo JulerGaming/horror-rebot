@@ -2097,7 +2097,7 @@ async function runChatGptReply(message) {
 
     const history = chatMemory.get(memoryKey);
 
-    const useLocalAi = true;
+    const useLocalAi = false;
     let content;
     if (useLocalAi) {
         content = {
