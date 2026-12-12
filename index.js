@@ -2092,9 +2092,11 @@ async function runChatGptReply(message) {
 
     const useLocalAi = true;
     const content = useLocalAi == true ? {
+        apiKey: null,
         baseUrl: "http://192.168.50.19:5001/v1"
     } : {
-        apiKey: process.env.OPENAI_API_KEY
+        apiKey: process.env.OPENAI_API_KEY,
+        baseUrl: null
     };
 
     // ====== OPENAI ======
