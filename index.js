@@ -2094,7 +2094,7 @@ async function runChatGptReply(message) {
     let content;
     if (useLocalAi) {
         content = {
-            baseUrl: "http://192.168.50.19:5001/v1"
+            baseURL: "http://192.168.50.19:5001/v1"
         };
     } else {
         content = {
