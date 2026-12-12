@@ -2091,7 +2091,7 @@ async function runChatGptReply(message) {
     const history = chatMemory.get(memoryKey);
 
     const useLocalAi = true;
-    const content = useLocalAi ? {
+    const content = useLocalAi == true ? {
         baseUrl: "http://192.168.50.19:5001/v1"
     } : {
         apiKey: process.env.OPENAI_API_KEY
