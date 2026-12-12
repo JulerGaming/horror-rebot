@@ -3588,7 +3588,7 @@ async function runChatGptReply(message) {
 
             try {
                 const openai = new OpenAI(useLocalAi ? {
-                    baseURL: "http://192.168.50.19:5002"
+                    baseURL: "http://192.168.50.19:5002/v1"
                 } : {
                     apiKey: process.env.OPENAI_API_KEY
                 });
