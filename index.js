@@ -2091,13 +2091,16 @@ async function runChatGptReply(message) {
     const history = chatMemory.get(memoryKey);
 
     const useLocalAi = true;
-    const content = useLocalAi == true ? {
-        apiKey: null,
-        baseUrl: "http://192.168.50.19:5001/v1"
-    } : {
-        apiKey: process.env.OPENAI_API_KEY,
-        baseUrl: null
-    };
+    let content;
+    if (useLocalAi) {
+        content = {
+            baseUrl: "http://192.168.50.19:5001/v1"
+        };
+    } else {
+        content = {
+            apiKey: process.env.OPENAI_API_KEY
+        };
+    }
 
     // ====== OPENAI ======
     const openai = new OpenAI(content);
