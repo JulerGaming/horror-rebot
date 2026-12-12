@@ -3587,6 +3587,12 @@ async function runChatGptReply(message) {
             }
 
             try {
+                const openai = new OpenAI(useLocalAi ? {
+                    baseURL: "http://192.168.50.19:5002"
+                } : {
+                    apiKey: process.env.OPENAI_API_KEY
+                });
+
                 // image prompt moderation
 
                 if (userId !== "804839205309382676") {
