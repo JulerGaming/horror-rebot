@@ -3787,8 +3787,37 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                                 }
                                 const proc = exec(cmd, { windowsHide: true, cwd: sbFolder });
                                 if (view) {
-                                    proc.stdout.on('data', view.write);
-                                    proc.stderr.on('data', view.write);
+                                    let activeStream = null;
+                                    const logOutput = name => {
+                                        let afterCR = false;
+                                        return chunk => {
+                                            let text = String(chunk);
+                                            if (!text) return;
+                                            if (afterCR && text.startsWith('\n')) text = text.slice(1);
+                                            afterCR = text.endsWith('\r');
+                                            if (!text) return;
+                                            // Show partial lines immediately, including FFmpeg progress updates.
+                                            let output = activeStream && activeStream !== name ? '\n' : '';
+                                            if (activeStream !== name) output += `[${name}] `;
+                                            text = text.replace(/\r\n?/g, '\n');
+                                            output += text.replace(/\n(?=[\s\S])/g, `\n[${name}] `);
+                                            activeStream = text.endsWith('\n') ? null : name;
+                                            view.write(output);
+                                        };
+                                    };
+                                    proc.stdout.on('data', logOutput('stdout'));
+                                    proc.stderr.on('data', logOutput('stderr'));
+                                    if (proc.stdin) {
+                                        const noteInput = logOutput('stdin');
+                                        for (const method of ['write', 'end']) {
+                                            const original = proc.stdin[method];
+                                            proc.stdin[method] = function (...args) {
+                                                const result = original.apply(this, args);
+                                                if (args[0]?.length && typeof args[0] !== 'function') noteInput('[input hidden]\n');
+                                                return result;
+                                            };
+                                        }
+                                    }
                                     proc.once('error', () => view.finish('Command failed'));
                                     proc.once('close', code => view.finish(code === null ? 'Stopped' : `Exit code: ${code}`));
                                 }
