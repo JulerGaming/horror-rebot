@@ -3760,6 +3760,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                             let obj = {
                                 user: message.author
                             }
+                            if (path.relative(path.join(__dirname, 'sandbox'), folder) === '') continue;
                             fs.writeFileSync(path.join(folder, "sandbox.json"), JSON.stringify(obj, null, 4));
                         }
                         // Provide a local drawtext font only for approved FFmpeg renders.
