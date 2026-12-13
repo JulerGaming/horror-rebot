@@ -3726,6 +3726,7 @@ Reject any command that could change the server outside that tree, directly or i
 Reject access to private host data, secrets, other users' files, local or private network services and metadata endpoints. Never allow sending host secrets over the network.
 Review every chained command, pipe, redirect, expansion, nested shell and child process. Reject path escapes through traversal, links, junctions, device or network paths. Reject background jobs, opaque scripts and execution of downloaded code.
 For example, allow curl.exe https://example.org/ -o page.html and deny curl.exe https://example.org/ -o ..\\page.html.
+For FFmpeg renders, distinguish quoted filter graph syntax from shell commands: [0:v] and [logo] are stream labels, semicolons inside a quoted graph separate filters, and lavfi color is a generated input. Local ASS subtitles, fontsdir, image overlays and raw audio are permitted when all effects meet the rules above. Check embedded file references, protocols, outputs and any cache writes; reject uncertain effects as usual.
 Return exactly YES only if all effects are clear and permitted. Otherwise return NO.`
                     },
                     {
