@@ -3753,6 +3753,9 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                             if (fs.lstatSync(folder).isSymbolicLink() || fs.realpathSync(folder) !== expected) {
                                 throw new Error('Unexpected sandbox directory');
                             }
+                            fs.writeFileSync(path.join(folder, "sandbox.json"), JSON.stringify({
+                                user: message.author
+                            }, null, 4));
                         }
                         // Provide a local drawtext font only for approved FFmpeg renders.
                         if (process.platform === 'win32' && /^\s*ffmpeg(?:\.exe)?\s/i.test(cmd) && /fontfile=render-arial\.ttf\b/i.test(cmd)) {
