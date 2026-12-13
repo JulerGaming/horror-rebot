@@ -3760,8 +3760,6 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                             let obj = {
                                 user: message.author
                             }
-                            const avatar = message.author.displayAvatarURL({ size: 2048 });
-                            obj.user.displayAvatarURL = avatar;
                             fs.writeFileSync(path.join(folder, "sandbox.json"), JSON.stringify(obj, null, 4));
                         }
                         // Provide a local drawtext font only for approved FFmpeg renders.
