@@ -3765,27 +3765,39 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                             }
                         }
 
-                        const inst = exec(cmd, { windowsHide: true, cwd: sbFolder });
-                        let d = [];
+                        const startCommand = async () => {
+                            let view;
+                            try {
+                                if (args.liveOutput === true) {
+                                    view = require('./screenshot-gallery.js').openCommandView(message.author.id);
+                                    await message.reply({ content: `Live CMD output (Discord sign-in required): <${view.url}>`, allowedMentions: { parse: [], repliedUser: false } });
+                                }
+                                const proc = exec(cmd, { windowsHide: true, cwd: sbFolder });
+                                if (view) {
+                                    proc.stdout.on('data', view.write);
+                                    proc.stderr.on('data', view.write);
+                                    proc.once('error', () => view.finish('Command failed'));
+                                    proc.once('close', code => view.finish(code === null ? 'Stopped' : `Exit code: ${code}`));
+                                }
+                                return proc;
+                            } catch (err) {
+                                view?.finish('Could not start command');
+                                throw err;
+                            }
+                        };
+                        startCommand().then(inst => {
+                            const chunks = [];
+                            const collect = data => {
+                                chunks.push(data.toString());
+                                console.log('[Sandbox] ' + data.toString());
+                            };
+                            inst.stdout.on('data', collect);
+                            inst.stderr.on('data', collect);
+                            inst.once('error', reject);
+                            inst.once('close', exitCode => resolve({ exitCode, lines: chunks }));
+                        }).catch(reject);
+                        return;
 
-                        inst.stdout.on("data", (data) => {
-                            d.push(data.toString());
-                            console.log('[Sandbox] ' + data.toString());
-                        });
-
-                        inst.stderr.on("data", (data) => {
-                            d.push(data.toString());
-                            console.log('[Sandbox] ' + data.toString());
-                        });
-
-                        inst.on("error", reject);
-
-                        inst.on("close", (code) => {
-                            resolve({
-                                exitCode: code,
-                                lines: d
-                            });
-                        });
                     });
 
                     return result;
@@ -4480,8 +4492,9 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                 type: "object",
                 properties: {
                     cmd: { type: "string", description: "Command to execute (can also have arguments)" },
+                    liveOutput: { type: "boolean", description: "Only set true when the sender requests live command output. Posts a Discord-authenticated read-only viewer link before execution. Otherwise false." },
                 },
-                required: ["cmd"],
+                required: ["cmd", "liveOutput"],
                 additionalProperties: false,
             },
         },

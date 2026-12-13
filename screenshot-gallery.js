@@ -27,8 +27,63 @@ module.exports = function createScreenshotGallery(app, directory) {
         res.setHeader('X-Content-Type-Options', 'nosniff');
         res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'");
     };
+    const jobs = new Map();
+    module.exports.openCommandView = ownerId => {
+        if (!ownerId || jobs.size >= 100 || !process.env.DISCORD_CLIENT_SECRET || !(process.env.DISCORD_CLIENT_ID || process.env.BOT_ID)) throw new Error('Live viewer unavailable');
+        const token = randomBytes(24).toString('hex');
+        const job = { ownerId, screenshots: [], text: '', done: false, viewers: new Set() };
+        jobs.set(token, job);
+        let timer;
+        const expire = ms => {
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+                jobs.delete(token);
+                for (const res of job.viewers) res.end();
+                job.text = '';
+            }, ms);
+            timer.unref();
+        };
+        expire(3600000);
+        function write(chunk) {
+            if (job.done || !jobs.has(token)) return;
+            const text = String(chunk);
+            job.text = (job.text + text).slice(-65536);
+            for (const res of job.viewers) if (!res.write(text)) {
+                job.viewers.delete(res);
+                res.end();
+            }
+        }
+        return { url: `${origin}/page-screenshots/${token}?utm_source=bismuth-assistant`, write,
+            finish(status) {
+                if (job.done || !jobs.has(token)) return;
+                write(`\n[${status}]\n`);
+                job.done = true;
+                for (const res of job.viewers) res.end();
+                expire(600000);
+            }
+        };
+    };
+    // Stream plain text, never executable HTML. Reuse the gallery OAuth callback.
+    app.get('/page-screenshots/:token', (req, res, next) => {
+        const job = jobs.get(req.params.token);
+        if (!job) return next();
+        headers(res);
+        const id = sessionUser(req);
+        if (!id) return res.redirect(`/page-screenshots-login/${req.params.token}`);
+        if (id !== job.ownerId) return res.sendStatus(403);
+        if (job.viewers.size >= 4) return res.sendStatus(429);
+        res.setHeader('X-Accel-Buffering', 'no');
+        res.setHeader('Cache-Control', 'private, no-store, no-transform');
+        res.type('text/plain; charset=utf-8');
+        res.write('Bismuth | CMD output | Read only | Refresh to reconnect (latest 64K characters)\n' + job.text);
+        if (job.done) return res.end();
+        job.viewers.add(res);
+        const check = setInterval(() => { if (sessionUser(req) !== job.ownerId) res.end(); }, 15000);
+        res.once('close', () => { clearInterval(check); job.viewers.delete(res); });
+    });
     async function read(token) {
         if (!tokenPattern.test(token)) return null;
+        if (jobs.has(token)) return jobs.get(token);
         try {
             const gallery = JSON.parse(await fs.readFile(fileFor(token), 'utf8'));
             // Retain galleries indefinitely, including those with legacy expiry timestamps.
