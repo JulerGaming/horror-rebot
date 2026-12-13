@@ -2286,7 +2286,32 @@ async function runChatGptReply(message) {
 
     // ====== OPENAI ======
     const openai = new OpenAI(content);
-    if (!useLocalAi) openai.discordModelChoice = readModelChoice(message.author.id, 'chat');
+    if (!useLocalAi) {
+        openai.discordModelChoice = readModelChoice(message.author.id, 'chat');
+        // Wake-word turns use synthetic messages rather than Discord Message instances.
+        if (message.guild && !(message instanceof require('discord.js').Message)) {
+            const createResponse = openai.responses.create.bind(openai.responses);
+            openai.responses.create = async (body, options) => {
+                if (body.model !== 'gpt-6-astra') return createResponse(body, options);
+                const catalog = await getModelCatalog(openai);
+                if (catalog.models.some(entry => entry.id === 'gpt-live') &&
+                    (catalog.rejected.get('responses:gpt-live') || 0) <= Date.now()) {
+                    const choice = openai.discordModelChoice;
+                    try {
+                        openai.discordModelChoice = undefined;
+                        return await createResponse({ ...body, model: 'gpt-live' }, options);
+                    } catch (err) {
+                        if (![400, 404].includes(err.status) || !['model_not_found', 'invalid_model', 'unsupported_model', 'unsupported_parameter', 'unsupported_value'].includes(err.code || err.error?.code)) throw err;
+                        catalog.rejected.set('responses:gpt-live', Date.now() + 3_600_000);
+                        console.warn('[VoiceChat] gpt-live incompatible; using chat model.');
+                    } finally {
+                        openai.discordModelChoice = choice;
+                    }
+                }
+                return createResponse(body, options);
+            };
+        }
+    }
     if (useLocalAi) console.log("Using local AI");
 
     const model = "gpt-6-astra";
