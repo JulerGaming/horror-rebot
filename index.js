@@ -4819,32 +4819,20 @@ client.on("messageCreate", async (message) => {
                         apiKey: process.env.OPENAI_API_KEY,
                     });
 
-                    const response = await openai.chat.completions.create({
-                        model: "gpt-5.4",
-                        messages: [
+                    const response = await openai.moderations.create({
+                        model: "omni-moderation-latest",
+                        input: [
                             {
-                                role: "system",
-                                content: "You are a helpful assistant that checks if images contain innapropiate content for a family friendly Gorilla Tag server. If the image contains innapropiate content, respond with 'INNAPROPIATE_CONTENT'. Otherwise, respond with 'CLEAN'. Only respond with one of those two options and nothing else."
-                            },
-                            {
-                                role: "user",
-                                content: [
-                                    {
-                                        type: "text",
-                                        text: "Check this image for innapropiate content. The image is an attachment in a Discord message. Only respond with 'INNAPROPIATE_CONTENT' if the image contains innapropiate content for a family friendly Gorilla Tag server, otherwise respond with 'CLEAN'."
-                                    },
-                                    {
-                                        type: "image_url",
-                                        image_url: {
-                                            url: attachment.url
-                                        }
-                                    }
-                                ]
+                                type: "image_url",
+                                image_url: { url: attachment.url }
                             }
-                        ],
-                        max_completion_tokens: 100
+                        ]
                     });
-                    const aiReply = response.choices?.[0]?.message?.content || "";
+                    const result = response.results?.[0];
+                    if (typeof result?.flagged !== "boolean") {
+                        throw new Error("Image moderation returned no valid result.");
+                    }
+                    const aiReply = result.flagged ? "INNAPROPIATE_CONTENT" : "CLEAN";
                     console.log(`Checked image attachment from ${message.author.username}, AI response: ${aiReply}`);
                     if (aiReply.includes("INNAPROPIATE_CONTENT")) {
                         // create an offender count for this user and increment it, if it reaches 3, ban them for 1 day. Warn them each time with a DM that they have violated the image policy and how many strikes they have.
