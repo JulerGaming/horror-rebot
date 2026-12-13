@@ -3778,9 +3778,12 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                         const startCommand = async () => {
                             let view;
                             try {
-                                if (args.liveOutput === true) {
+                                try {
                                     view = require('./screenshot-gallery.js').openCommandView(message.author.id);
-                                    await message.reply({ content: `Live CMD output (Discord sign-in required): <${view.url}>`, allowedMentions: { parse: [], repliedUser: false } });
+                                    await updateWorkingMessage(false, `executeCmd ([Click here to see live logs](${view.url}))`);
+                                } catch (viewerError) {
+                                    if (args.liveOutput === true) throw viewerError;
+                                    console.warn('Command viewer unavailable:', viewerError.message);
                                 }
                                 const proc = exec(cmd, { windowsHide: true, cwd: sbFolder });
                                 if (view) {
