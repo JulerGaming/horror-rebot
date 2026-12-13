@@ -3707,7 +3707,20 @@ async function runChatGptReply(message) {
                 try {
                     const result = await new Promise((resolve, reject) => {
                         const sbFolder = dir;
-                        if (!fs.existsSync(sbFolder)) fs.mkdirSync(sbFolder);
+                        fs.mkdirSync(sbFolder, { recursive: true });
+                        // Provide a local drawtext font only for approved FFmpeg renders.
+                        if (process.platform === 'win32' && /^\s*ffmpeg(?:\.exe)?\s/i.test(cmd) && /fontfile=render-arial\.ttf\b/i.test(cmd)) {
+                            if (fs.realpathSync(sbFolder).toLowerCase() !== path.join(fs.realpathSync(__dirname), 'sandbox', message.author.id).toLowerCase()) {
+                                throw new Error('Unexpected render directory');
+                            }
+                            const font = path.join(sbFolder, 'render-arial.ttf');
+                            const source = path.join(process.env.SystemRoot || 'C:\\Windows', 'Fonts', 'arial.ttf');
+                            try {
+                                fs.copyFileSync(source, font, fs.constants.COPYFILE_EXCL);
+                            } catch (err) {
+                                if (err.code !== 'EEXIST' || !fs.lstatSync(font).isFile()) throw err;
+                            }
+                        }
 
                         const inst = exec(cmd, { windowsHide: true, cwd: sbFolder });
                         let d = [];
