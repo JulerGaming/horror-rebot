@@ -137,7 +137,18 @@ class OpenAI extends OpenAIClient {
         if (endpointUrl.protocol !== "https:" || endpointUrl.hostname !== "api.openai.com") return;
         const wrap = (resource, method, family, endpoint) => {
             if (!resource || typeof resource[method] !== "function") return;
-            const original = resource[method].bind(resource);
+            const send = resource[method].bind(resource);
+            const original = (body, options) => {
+                if (endpoint !== 'responses' || !body?.model || !Array.isArray(body.input)) {
+                    return send(body, options);
+                }
+                // Add context only after model selection, including on fallback retries.
+                const modelContext = {
+                    role: 'system',
+                    content: `The chat model ID requested for this user's current response is ${body.model}. If asked which model you are using, report this exact ID, not a previous model or a guessed version.`
+                };
+                return send({ ...body, input: [modelContext, ...body.input] }, options);
+            };
             resource[method] = async (body, requestOptions) => {
                 if (!body?.model) return original(body, requestOptions);
                 const selected = await discoverModel(this, family, body.model, endpoint);
