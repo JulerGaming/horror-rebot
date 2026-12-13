@@ -1411,6 +1411,16 @@ function makeSyntheticMessage(member, voiceChannel, textChannel, content) {
             try { return await textChannel.send(payload); }
             catch (e) { console.error("[VoiceChat] reply failed:", e?.message || e); return null; }
         },
+        attachments: new Map(),
+        toJSON() {
+            return {
+                authorId: this.author.id,
+                guildId: this.guild.id,
+                channelId: this.channelId,
+                content: this.content,
+                _fromVoice: true
+            };
+        },
         _fromVoice: true,
     };
 }
