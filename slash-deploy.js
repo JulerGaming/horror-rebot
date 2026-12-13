@@ -20,6 +20,20 @@ const slashRegister = async () => {
     await rest.put(Routes.applicationCommands(botID), {
       body: [
         new SlashCommandBuilder()
+          .setName("model")
+          .setDescription("change your AI model")
+          .addStringOption(option => option.setName("model").setDescription("the model to change to").setRequired(true).setAutocomplete(true))
+          .setIntegrationTypes(0, 1)
+          .setContexts(0, 1, 2),
+
+        new SlashCommandBuilder()
+          .setName("image-model")
+          .setDescription("change your AI image model")
+          .addStringOption(option => option.setName("model").setDescription("the model to change to").setRequired(true).setAutocomplete(true))
+          .setIntegrationTypes(0, 1)
+          .setContexts(0, 1, 2),
+
+        new SlashCommandBuilder()
           .setName("ping")
           .setDescription("most basic command on a bot")
           .setIntegrationTypes(0, 1)

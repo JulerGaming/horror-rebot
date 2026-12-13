@@ -17,10 +17,65 @@ function modelVersion(id, family) {
 function compareModelVersions(a, b) {
     return a[0] - b[0] || a[1] - b[1];
 }
-async function discoverModel(client, family, fallback, endpoint) {
-    if (process.env.OPENAI_AUTO_UPGRADE_MODELS === "false") return fallback;
-    const baseline = modelVersion(fallback, family);
-    if (!baseline) return fallback; // Audio, transcription and other families stay pinned.
+// User choices are private runtime data, outside the git checkout.
+const modelPrefsDir = require('node:path').join(require('node:os').homedir(), '.bismuth-models');
+function preferencePath(id, family) {
+    if (!/^\d+$/.test(id) || !['chat', 'image'].includes(family)) throw new Error('Invalid preference key');
+    return require('node:path').join(modelPrefsDir, `${id}-${family}.txt`);
+}
+function selectableModel(id, family) {
+    return typeof id === 'string' && id.length <= 100 && (family === 'image'
+        ? /^gpt-image-\d+(?:\.\d+)?(?:-[a-z]+)?$/.test(id)
+        : /^(?:gpt-(?:4o|[4-9]|[1-9]\d+)(?:\.\d+)?(?:-mini|-nano)?$)/.test(id) ||
+          (/^gpt-(?:[5-9]|[1-9]\d+)(?:\.|-)/.test(id) && !!modelVersion(id, 'chat')));
+}
+function readModelChoice(id, family) {
+    try {
+        const value = require('node:fs').readFileSync(preferencePath(id, family), 'utf8');
+        if (selectableModel(value, family)) return value;
+    } catch (err) {
+        if (err.code !== 'ENOENT') console.warn('Unable to read model preference');
+    }
+}
+async function handleModelChoice(interaction) {
+    const auto = interaction.isAutocomplete();
+    const family = interaction.commandName === 'model' ? 'chat' : 'image';
+    try {
+        if (!auto) await interaction.deferReply({ flags: ['Ephemeral'] });
+        const value = (auto ? interaction.options.getFocused() : interaction.options.getString('model', true)).trim().toLowerCase();
+        const file = preferencePath(interaction.user.id, family);
+        const disk = require('node:fs');
+        if (!auto && value === 'latest') {
+            disk.rmSync(file, { force: true });
+            return await interaction.editReply(`Your ${family} model is back to automatic selection (latest).`);
+        }
+        const api = new OpenAIClient({ apiKey: process.env.OPENAI_API_KEY });
+        const catalog = getModelCatalog(api);
+        let state;
+        if (auto) {
+            let timer;
+            try {
+                state = await Promise.race([catalog, new Promise(resolve => { timer = setTimeout(resolve, 1700); })]);
+            } finally { clearTimeout(timer); }
+            state ||= modelCatalogs.get(api.apiKey);
+        } else state = await catalog;
+        const ids = state.models.filter(m => selectableModel(m.id, family))
+            .sort((a, b) => b.created - a.created).map(m => m.id);
+        if (auto) {
+            const choices = ['latest', ...ids].filter(id => id.includes(value)).slice(0, 25);
+            return await interaction.respond(choices.map(id => ({ name: id === 'latest' ? 'latest (reset)' : id, value: id })));
+        }
+        if (!ids.includes(value)) return await interaction.editReply('That model is unavailable. Choose a suggested model or latest.');
+        disk.mkdirSync(modelPrefsDir, { recursive: true, mode: 0o700 });
+        disk.writeFileSync(file, value, { mode: 0o600 });
+        await interaction.editReply(`Your ${family} model is now ${value}. Use latest to reset. Incompatible requests may use the default model.`);
+    } catch (err) {
+        console.warn('Model command failed:', err.code || err.name);
+        if (auto && !interaction.responded) await interaction.respond([{ name: 'latest (reset)', value: 'latest' }]).catch(() => {});
+        else if (interaction.deferred) await interaction.editReply('Could not confirm your model preference. Please try again.').catch(() => {});
+    }
+}
+async function getModelCatalog(client) {
     let state = modelCatalogs.get(client.apiKey);
     if (!state) {
         state = { models: [], nextCheck: 0, pending: null, rejected: new Map() };
@@ -48,6 +103,18 @@ async function discoverModel(client, family, fallback, endpoint) {
             if (state.pending === pending) state.pending = null;
         }
     }
+    return state;
+}
+async function discoverModel(client, family, fallback, endpoint) {
+    const preference = (endpoint === 'responses' || family === 'image') ? client.discordModelChoice : undefined;
+    if (!preference && process.env.OPENAI_AUTO_UPGRADE_MODELS === 'false') return fallback;
+    const baseline = modelVersion(fallback, family);
+    if (!baseline && !preference) return fallback;
+    const state = await getModelCatalog(client);
+    if (preference && selectableModel(preference, family) &&
+        state.models.some(model => model.id === preference) &&
+        (state.rejected.get(`${endpoint}:${preference}`) || 0) <= Date.now()) return preference;
+    if (!baseline || process.env.OPENAI_AUTO_UPGRADE_MODELS === 'false') return fallback;
     const configured = state.models.find(model => model.id === fallback);
     const candidates = state.models.filter(model => {
         const version = modelVersion(model.id, family);
@@ -2208,6 +2275,7 @@ async function runChatGptReply(message) {
 
     // ====== OPENAI ======
     const openai = new OpenAI(content);
+    if (!useLocalAi) openai.discordModelChoice = readModelChoice(message.author.id, 'chat');
     if (useLocalAi) console.log("Using local AI");
 
     const model = "gpt-6-astra";
@@ -3734,6 +3802,7 @@ async function runChatGptReply(message) {
                     apiKey: process.env.OPENAI_API_KEY
                 });
 
+                if (!useLocalAi) openai.discordModelChoice = readModelChoice(message.author.id, 'image');
                 // image prompt moderation
 
                 if (userId !== "804839205309382676") {
@@ -5134,6 +5203,10 @@ const blockedChannels = [
 
 client.on("interactionCreate", async (interaction) => {
     try {
+        if ((interaction.isAutocomplete() || interaction.isChatInputCommand()) &&
+            ['model', 'image-model'].includes(interaction.commandName)) {
+            return handleModelChoice(interaction);
+        }
         if (interaction.isCommand()) {
             if (!configl.basics.vc.enabled) {
                 if (interaction.commandName.includes("voice") || interaction.commandName.includes("join") || interaction.commandName.includes("openurlstream")) {
