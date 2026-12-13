@@ -3672,6 +3672,39 @@ async function runChatGptReply(message) {
 
             return aiReply;
         },
+        attach_sandbox_file: async ({ filename }) => {
+            const id = message.author.id;
+            if (!/^\d{17,20}$/.test(id) || typeof filename !== 'string' ||
+                !/^[a-z0-9_-](?:[a-z0-9_ .-]{0,178}[a-z0-9_-])?$/i.test(filename) ||
+                /^(con|prn|aux|nul|com\d|lpt\d) *(\.|$)/i.test(filename)) return 'Use a plain sandbox filename.';
+            const io = await import('node:fs/promises');
+            const denied = 'File missing or not a regular file in your sandbox.';
+            try {
+                const base = path.join(await io.realpath(__dirname), 'sandbox');
+                const root = path.join(base, id);
+                const target = path.join(root, filename);
+                for (const dir of [base, root]) {
+                    if (!(await io.lstat(dir)).isDirectory() || await io.realpath(dir) !== dir) return denied;
+                }
+                const before = await io.lstat(target, { bigint: true });
+                if (!before.isFile() || before.nlink !== 1n || !before.ino || await io.realpath(target) !== target) return denied;
+                const handle = await io.open(target, 'r');
+                try {
+                    const stat = await handle.stat({ bigint: true });
+                    if (!stat.isFile() || stat.nlink !== 1n || stat.ino !== before.ino || stat.dev !== before.dev || await io.realpath(target) !== target) return denied;
+                    if (!stat.size || stat.size > 10485760n) return 'File must be nonempty and at most 10 MiB.';
+                    const data = Buffer.alloc(Number(stat.size));
+                    for (let offset = 0; offset < data.length;) {
+                        const { bytesRead } = await handle.read(data, offset, data.length - offset, offset);
+                        if (!bytesRead) return 'File changed during read.';
+                        offset += bytesRead;
+                    }
+                    if (files.length >= 10) return 'Reply attachment limit reached.';
+                    files.push({ attachment: data, name: filename });
+                    return 'File queued for this reply.';
+                } finally { await handle.close(); }
+            } catch { return denied; }
+        },
         executeCmd: async (args) => {
             const cmd = args.cmd;
             const dir = path.join(__dirname, "sandbox", message.author.id)
@@ -4423,6 +4456,18 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                     imageUrl: { type: "string", description: "The URL to the image" },
                 },
                 required: ["imageUrl"],
+                additionalProperties: false,
+            },
+        },
+        {
+            type: "function",
+            name: "attach_sandbox_file",
+            description: "Attach a file from the current Discord sender's sandbox root to this reply only when the sender requests it. Plain filename only, up to 10 MiB. The attachment is visible to everyone who can read the reply.",
+            strict: true,
+            parameters: {
+                type: "object",
+                properties: { filename: { type: "string", description: "Filename only, e.g. codex-promo.mp4" } },
+                required: ["filename"],
                 additionalProperties: false,
             },
         },
