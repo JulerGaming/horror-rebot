@@ -4495,6 +4495,20 @@ async function runChatGptReply(message) {
         }
     };
     const conversation = [systemMessage, ...history];
+    // Include images for this turn and its tool follow-ups only. Keep history text-only.
+    const imageInputs = [...message.attachments.values()]
+        .filter(({ contentType, name }) => contentType
+            ? /^image\/(png|jpeg|webp|gif)(?:;|$)/i.test(contentType)
+            : /\.(png|jpe?g|webp|gif)$/i.test(name || ""))
+        .map(({ url }) => ({ type: "input_image", image_url: url, detail: "auto" }));
+    if (imageInputs.length) {
+        const current = conversation.at(-1);
+        conversation[conversation.length - 1] = {
+            ...current,
+            content: [{ type: "input_text", text: current.content }, ...imageInputs]
+        };
+        baseRequest.tools = tools.filter(tool => tool.name !== "describe_image");
+    }
     let response = await openai.responses.create({ ...baseRequest, input: conversation });
 
     // ====== EXECUTE TOOL CALLS (LOOP UNTIL THE MODEL STOPS REQUESTING TOOLS) ======
