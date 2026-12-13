@@ -1,6 +1,103 @@
 const express = require("express");
 const app = express();
-const { OpenAI } = require("openai");
+const { OpenAI: OpenAIClient } = require("openai");
+
+// Discover available model IDs on demand, at most once a minute per API key.
+// The catalog has no capability metadata: restrict discovery to full-size GPT
+// and GPT Image families, and retain each call site's configured fallback.
+const modelCatalogs = new Map();
+function modelVersion(id, family) {
+    const pattern = family === "image"
+        ? /^gpt-image-(\d+)(?:\.(\d+))?(?:-([a-z]+))?$/
+        : /^gpt-(\d+)(?:\.(\d+))?(?:-([a-z]+))?$/;
+    const match = pattern.exec(id || "");
+    if (!match || /^(mini|nano|pro|preview|search|audio|realtime|instruct|chat|codex)$/.test(match[3] || "")) return null;
+    return [Number(match[1]), Number(match[2] || 0)];
+}
+function compareModelVersions(a, b) {
+    return a[0] - b[0] || a[1] - b[1];
+}
+async function discoverModel(client, family, fallback, endpoint) {
+    if (process.env.OPENAI_AUTO_UPGRADE_MODELS === "false") return fallback;
+    const baseline = modelVersion(fallback, family);
+    if (!baseline) return fallback; // Audio, transcription and other families stay pinned.
+    let state = modelCatalogs.get(client.apiKey);
+    if (!state) {
+        state = { models: [], nextCheck: 0, pending: null, rejected: new Map() };
+        modelCatalogs.set(client.apiKey, state);
+    }
+    if (!state.pending && Date.now() >= state.nextCheck) {
+        state.pending = (async () => {
+            try {
+                const models = [];
+                for await (const model of client.models.list({ timeout: 5000, maxRetries: 0 })) {
+                    models.push({ id: model.id, created: Number(model.created) || 0 });
+                }
+                state.models = models;
+            } catch {
+                // Keep the last catalog (or the configured fallback) on discovery failure.
+                console.warn("Automatic OpenAI model discovery unavailable; retaining existing models.");
+            } finally {
+                state.nextCheck = Date.now() + 60_000;
+            }
+        })();
+    }
+    if (state.pending) {
+        const pending = state.pending;
+        try { await pending; } finally {
+            if (state.pending === pending) state.pending = null;
+        }
+    }
+    const configured = state.models.find(model => model.id === fallback);
+    const candidates = state.models.filter(model => {
+        const version = modelVersion(model.id, family);
+        if (!version || (state.rejected.get(`${endpoint}:${model.id}`) || 0) > Date.now()) return false;
+        const comparison = compareModelVersions(version, baseline);
+        // Creation time is only a tie-breaker, not a guarantee of release order.
+        return comparison > 0 || (comparison === 0 &&
+            (model.id === fallback || (configured && model.created > configured.created)));
+    });
+    candidates.sort((a, b) => compareModelVersions(modelVersion(b.id, family), modelVersion(a.id, family)) ||
+        b.created - a.created || a.id.localeCompare(b.id));
+    return candidates[0]?.id || fallback;
+}
+
+class OpenAI extends OpenAIClient {
+    constructor(options) {
+        super(options);
+        // Never apply OpenAI catalog selection to local or third-party providers.
+        const endpointUrl = new URL(this.baseURL);
+        if (endpointUrl.protocol !== "https:" || endpointUrl.hostname !== "api.openai.com") return;
+        const wrap = (resource, method, family, endpoint) => {
+            if (!resource || typeof resource[method] !== "function") return;
+            const original = resource[method].bind(resource);
+            resource[method] = async (body, requestOptions) => {
+                if (!body?.model) return original(body, requestOptions);
+                const selected = await discoverModel(this, family, body.model, endpoint);
+                if (selected === body.model) return original(body, requestOptions);
+                try {
+                    return await original({ ...body, model: selected }, requestOptions);
+                } catch (error) {
+                    // Retry only explicit model/parameter incompatibility, never policy,
+                    // rate-limit, timeout or server errors (which could duplicate billing).
+                    const code = error.code || error.error?.code;
+                    const incompatible = [400, 404].includes(error.status) &&
+                        (["model_not_found", "invalid_model", "unsupported_model", "unsupported_parameter"].includes(code) ||
+                         (code === "unsupported_value" && (error.param || error.error?.param) === "model"));
+                    if (!incompatible) throw error;
+                    modelCatalogs.get(this.apiKey)?.rejected.set(`${endpoint}:${selected}`, Date.now() + 3_600_000);
+                    console.warn(`OpenAI model ${selected} incompatible with ${endpoint}; falling back to ${body.model}.`);
+                    return original(body, requestOptions);
+                }
+            };
+        };
+        wrap(this.chat?.completions, "create", "chat", "chat.completions");
+        wrap(this.responses, "create", "chat", "responses");
+        wrap(this.images, "generate", "image", "images.generate");
+        wrap(this.images, "edit", "image", "images.edit");
+        // omni-moderation-latest already follows OpenAI's moderation updates.
+    }
+}
 const path = require("path");
 const { writeFile, link } = require("fs/promises");
 const puppeteer = require('puppeteer');
