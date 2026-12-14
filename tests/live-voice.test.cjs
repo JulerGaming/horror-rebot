@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const { liveReply } = require("../live-voice");
 
-function start(timeout = 500) {
+function start(timeout = 500, onAudio) {
     let socket;
     class Socket extends EventEmitter {
         constructor() {
@@ -18,7 +18,7 @@ function start(timeout = 500) {
         terminate() { this.close(); }
     }
     const control = new AbortController();
-    const result = liveReply("123", "hello", control.signal, { Socket, gap: 5, timeout });
+    const result = liveReply("123", "hello", control.signal, { Socket, gap: 5, timeout, onAudio });
     socket.emit("open");
     assert.deepEqual(socket.sent.map(e => e.type), ["session.start"]);
     socket.receive("session.started");
@@ -26,10 +26,13 @@ function start(timeout = 500) {
     return { socket, result, control };
 }
 
-test("only transcript text reaches Fish, in order", async () => {
-    const { socket, result } = start();
+test("streams stereo PCM before transcript completion, interpolating across chunks", async () => {
+    const audio = [];
+    const { socket, result } = start(500, chunk => audio.push(...new Int16Array(chunk.buffer, chunk.byteOffset, chunk.length / 2)));
     socket.receive("session.output_transcript.delta", "Hi");
-    socket.receive("session.output_audio.delta", "AAAA");
+    socket.receive("session.output_audio.delta", "ZAA=");
+    socket.receive("session.output_audio.delta", "LAE=");
+    assert.deepEqual(audio, [100,100,100,100,200,200,300,300]);
     socket.receive("session.output_transcript.delta", " there!");
     assert.equal(await result, "Hi there!");
     assert.equal(socket.sent.at(-1).type, "session.close");

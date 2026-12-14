@@ -1451,6 +1451,7 @@ function startVoiceAssistant(connection, voiceChannel, textChannel) {
 
     const controller = new AbortController();
     const conversations = new Map();
+    let pending = Promise.resolve();
     const consumer = async ({ member, getTranscript }) => {
         const text = await getTranscript();
         if (!text || controller.signal.aborted) { return; }
@@ -1471,7 +1472,10 @@ function startVoiceAssistant(connection, voiceChannel, textChannel) {
             synthetic.voiceSignal = controller.signal;
             if (!conversations.has(member.id)) conversations.set(member.id, []);
             synthetic.voiceHistory = conversations.get(member.id);
-            await runChatGptReply(synthetic);
+            pending = pending.catch(() => {}).then(() => {
+                if (!controller.signal.aborted) return runChatGptReply(synthetic);
+            });
+            await pending;
         } catch (e) {
             console.error("[VoiceChat] reply pipeline error:", e?.message || e);
         }
@@ -4655,14 +4659,27 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
         baseRequest.tools = tools.filter(tool => tool.name !== "describe_image");
     }
     let response;
+    let liveSpoken = false;
     if (message._fromVoice) {
+        const connection = getVoiceConnection(message.guild.id);
+        const { liveReply, discordPlayback } = require("./live-voice");
+        const playback = connection && configl.basics.vc.enabled && member?.voice?.channelId === connection.joinConfig.channelId
+            ? discordPlayback(connection, message.voiceSignal) : null;
         try {
-            const text = await require("./live-voice").liveReply(message.author.id, cleaned, message.voiceSignal, {
+            const text = await liveReply(message.author.id, cleaned, message.voiceSignal, {
                 history: message.voiceHistory,
+                onAudio: playback?.write,
             });
+            playback?.end();
+            liveSpoken = Boolean(playback?.spoken);
             response = { output: [], output_text: text };
         } catch (error) {
+            playback?.stop();
             if (message.voiceSignal?.aborted) return;
+            if (playback?.spoken) {
+                console.warn("[VoiceChat] Live interrupted after speech:", error.message);
+                return;
+            }
             console.warn("[VoiceChat] GPT-Live unavailable, using Responses:", error.message);
         }
     }
@@ -4851,7 +4868,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
     saveChatMemory();
 
     const memberVoiceChannel = member?.voice?.channel;
-    const shouldUseVoiceTts = Boolean(memberVoiceChannel && configl.basics.vc.enabled);
+    const shouldUseVoiceTts = Boolean(!liveSpoken && memberVoiceChannel && configl.basics.vc.enabled);
     let audioBuffer = null;
 
     // Voice users should keep seeing a typing indicator while Fish Audio processes

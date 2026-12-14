@@ -1,8 +1,26 @@
 const WebSocket = require("ws");
 const { createHash } = require("node:crypto");
 
-// One isolated Live turn. Discord playback always uses the shared Fish Audio path.
-function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, timeout = 45000, history = [] } = {}) {
+// Convert 24 kHz mono PCM16 to Discord's 48 kHz stereo raw stream.
+function discordAudio() {
+    let previous;
+    return bytes => {
+        if (bytes.length % 2) throw new Error("Invalid Live PCM frame");
+        const stereo = Buffer.allocUnsafe(bytes.length * 4);
+        for (let i = 0; i < bytes.length; i += 2) {
+            const sample = bytes.readInt16LE(i);
+            const mid = ((previous ?? sample) + sample) >> 1;
+            stereo.writeInt16LE(mid, i * 4);
+            stereo.writeInt16LE(mid, i * 4 + 2);
+            stereo.writeInt16LE(sample, i * 4 + 4);
+            stereo.writeInt16LE(sample, i * 4 + 6);
+            previous = sample;
+        }
+        return stereo;
+    };
+}
+
+function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, timeout = 45000, history = [], onAudio } = {}) {
     return new Promise((resolve, reject) => {
         signal?.throwIfAborted();
         const socket = new Socket("wss://api.openai.com/v1/live/sessions", {
@@ -13,6 +31,7 @@ function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, time
             handshakeTimeout: 8000,
         });
         let started = false, finished = false, transcript = "";
+        const convert = discordAudio();
         let silence, quiet, shutdown;
         const deadline = setTimeout(() => finish(new Error(started
             ? (transcript.trim() ? "Live transcript did not settle" : "Live returned no transcript")
@@ -40,8 +59,8 @@ function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, time
             type: "session.start",
             session: {
                 model: "gpt-live-1.1",
-                instructions: "You are Bismuth Assistant in Discord. Answer in one or two short sentences in the caller's language. Do not claim to have performed Discord actions.",
-                audio: { format: { type: "audio/pcm", rate: 24000 } },
+                instructions: "You are Bismuth Assistant in Discord. Speak naturally with lively intonation and playful humor when appropriate. Match the caller's energy and language. Keep answers short. Do not claim to have performed Discord actions.",
+                audio: { format: { type: "audio/pcm", rate: 24000 }, output: { voice: "marin" } },
                 delegation: { type: "responses", responses: { model: "gpt-6-astra" } },
             },
         }));
@@ -73,8 +92,11 @@ function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, time
                             ". The caller said " + JSON.stringify(query) + ". Reply aloud now.",
                     });
                 }
-                // Live continues sending audio frames during silence. Only new
-                // transcript text should delay handing the reply to Fish Audio.
+                if (started && event.type === "session.output_audio.delta" && event.delta) {
+                    onAudio?.(convert(Buffer.from(event.delta, "base64")));
+                    return;
+                }
+                // Silent audio frames continue indefinitely. Only text resets the timer.
                 if (!started || event.type !== "session.output_transcript.delta" || !event.delta) return;
                 transcript += event.delta;
                 if (transcript.trim()) {
@@ -86,4 +108,46 @@ function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, time
     });
 }
 
-module.exports = { liveReply };
+function discordPlayback(connection, signal, voice = require("@discordjs/voice")) {
+    const { PassThrough } = require("node:stream");
+    let stream, player, subscription, failed = false, spoken = false;
+    function cleanup() {
+        signal.removeEventListener("abort", stop);
+        subscription?.unsubscribe();
+        subscription = null;
+    }
+    function stop() {
+        cleanup();
+        player?.stop(true);
+        stream?.destroy();
+    }
+    function write(pcm) {
+        if (failed || signal.aborted) return;
+        if (!spoken) {
+            // Do not displace the current Discord player for idle Live frames.
+            let audible = false;
+            for (let i = 0; i < pcm.length; i += 2) {
+                if (Math.abs(pcm.readInt16LE(i)) > 100) { audible = true; break; }
+            }
+            if (!audible) return;
+            stream = new PassThrough();
+            player = voice.createAudioPlayer();
+            player.on("error", error => {
+                failed = true;
+                console.warn("[VoiceChat] Live playback failed:", error.message);
+                stop();
+            });
+            player.once(voice.AudioPlayerStatus.Idle, cleanup);
+            signal.addEventListener("abort", stop, { once: true });
+            const resource = voice.createAudioResource(stream, { inputType: voice.StreamType.Raw });
+            subscription = connection.subscribe(player);
+            if (!subscription) throw new Error("Discord voice unavailable");
+            player.play(resource);
+            spoken = true;
+        }
+        stream.write(pcm);
+    }
+    return { write, stop, end: () => stream?.end(), get spoken() { return spoken && !failed; } };
+}
+
+module.exports = { liveReply, discordPlayback };
