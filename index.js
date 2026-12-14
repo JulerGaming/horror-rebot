@@ -1431,6 +1431,10 @@ function bumpAssistantIdle(guildId) {
     if (a.idleTimer) { clearTimeout(a.idleTimer); }
     a.idleTimer = setTimeout(() => {
         console.log(`[VoiceChat] Leaving guild ${guildId} after inactivity.`);
+        if (activeVoiceModeration.has(guildId)) {
+            stopVoiceAssistant(guildId);
+            return;
+        }
         const conn = getVoiceConnection(guildId);
         if (conn) { try { conn.destroy(); } catch { /* ignore */ } }
         stopVoiceAssistant(guildId, true);
@@ -1446,6 +1450,7 @@ function startVoiceAssistant(connection, voiceChannel, textChannel) {
     }
 
     const controller = new AbortController();
+    const conversations = new Map();
     const consumer = async ({ member, getTranscript }) => {
         const text = await getTranscript();
         if (!text || controller.signal.aborted) { return; }
@@ -1464,6 +1469,8 @@ function startVoiceAssistant(connection, voiceChannel, textChannel) {
         const synthetic = makeSyntheticMessage(member, voiceChannel, textChannel, query || "Hello");
         try {
             synthetic.voiceSignal = controller.signal;
+            if (!conversations.has(member.id)) conversations.set(member.id, []);
+            synthetic.voiceHistory = conversations.get(member.id);
             await runChatGptReply(synthetic);
         } catch (e) {
             console.error("[VoiceChat] reply pipeline error:", e?.message || e);
@@ -4650,7 +4657,9 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
     let response;
     if (message._fromVoice) {
         try {
-            const text = await require("./live-voice").liveReply(message.author.id, cleaned, message.voiceSignal);
+            const text = await require("./live-voice").liveReply(message.author.id, cleaned, message.voiceSignal, {
+                history: message.voiceHistory,
+            });
             response = { output: [], output_text: text };
         } catch (error) {
             if (message.voiceSignal?.aborted) return;
@@ -4827,6 +4836,10 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
 
     if (!replyText) {
         return message.reply("Sorry, I couldn't get a response.");
+    }
+    if (message.voiceHistory) {
+        message.voiceHistory.push({ caller: cleaned.slice(0, 500), assistant: replyText.slice(0, 500) });
+        if (message.voiceHistory.length > 4) message.voiceHistory.shift();
     }
 
     // ====== SAVE ASSISTANT MESSAGE ======

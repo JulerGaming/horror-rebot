@@ -2,7 +2,7 @@ const WebSocket = require("ws");
 const { createHash } = require("node:crypto");
 
 // One isolated Live turn. Discord playback always uses the shared Fish Audio path.
-function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, timeout = 45000 } = {}) {
+function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, timeout = 45000, history = [] } = {}) {
     return new Promise((resolve, reject) => {
         signal?.throwIfAborted();
         const socket = new Socket("wss://api.openai.com/v1/live/sessions", {
@@ -67,7 +67,8 @@ function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, time
                     }, 40);
                     send({
                         type: "session.thinking.append", delegation_id: null,
-                        content: "The caller said " + JSON.stringify(query) + ". Reply aloud now.",
+                        content: "Previous conversation: " + JSON.stringify(history) +
+                            ". The caller said " + JSON.stringify(query) + ". Reply aloud now.",
                     });
                 }
                 if (!started) return;
