@@ -74,7 +74,7 @@ function startCall({ userId, everyone = false, connection, onReady, onEnd, Socke
             model: "gpt-live-1.1",
             instructions: "You are Bismuth Assistant in a live Discord voice call. Talk naturally, match the caller's language and energy, and keep turns brief. Listen when interrupted. You cannot perform Discord actions." +
                 (everyone ? " Several people can speak. Give them room to finish and ask for clarification if voices overlap." : ""),
-            audio: { format: { type: "audio/pcm", rate: 24000 }, output: { voice: "marin" } },
+            audio: { format: { type: "audio/pcm", rate: 24000 }, output: { voice: "cedar" } },
             delegation: { type: "responses", responses: { model: "gpt-6-astra" } },
         },
     }));
