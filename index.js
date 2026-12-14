@@ -544,7 +544,7 @@ function destroyVoiceConnectionIfNotSpeaking(guildId, expectedPlayer = null) {
 
     // Keep the connection alive while we're actively listening (voice moderation or the
     // wake-word assistant). The assistant has its own inactivity timer for leaving.
-    if (activeVoiceModeration.has(guildId) || voiceAssistants.has(guildId)) { return; }
+    if (activeVoiceModeration.has(guildId) || voiceAssistants.has(guildId) || liveCalls.has(guildId)) { return; }
 
     const currentPlayer = connection.state.subscription?.player;
     if (currentPlayer && expectedPlayer && currentPlayer !== expectedPlayer) { return; }
@@ -1175,7 +1175,7 @@ function ensureVoiceCapture(connection, voiceChannel) {
             const current = liveCalls.get(guildId);
             if (current) {
                 current.push(userId, chunk);
-                if (current.userId === userId) guard?.refresh();
+                if (current.userId === userId && !activeVoiceModeration.has(guildId)) guard?.refresh();
                 if (!activeVoiceModeration.has(guildId)) return;
             }
             if (total < VOICE_MAX_BYTES) {
@@ -1539,8 +1539,8 @@ client.on("messageCreate", async message => {
         });
         else if (connection.joinConfig.selfDeaf) connection.rejoin({ selfDeaf: false, selfMute: false });
         await entersState(connection, VoiceConnectionStatus.Ready, 15000);
-        if (liveCalls.has(guildId) || message.member.voice.channelId !== channel.id || connection.joinConfig.channelId !== channel.id) return;
-        stopVoiceAssistant(guildId);
+        if (liveCalls.has(guildId) || connection.joinConfig.channelId !== channel.id) return;
+        if (message.member.voice.channelId !== channel.id) return destroyVoiceConnectionIfNotSpeaking(guildId);
         let remove;
         const call = require("./live-call").startCall({
             connection, userId: message.author.id,
@@ -1555,6 +1555,7 @@ client.on("messageCreate", async message => {
         call.channelId = channel.id;
         liveCalls.set(guildId, call);
         remove = addVoiceConsumer(connection, channel, () => {});
+        stopVoiceAssistant(guildId);
     } catch (error) {
         console.warn("[VoiceChat] Call setup failed:", error.message);
         if (!liveCalls.has(guildId)) destroyVoiceConnectionIfNotSpeaking(guildId);
@@ -5019,7 +5020,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
     for (const applyEdit of approvedCodeEdits.splice(0)) await applyEdit();
 
     // ===== JOIN VOICE CHANNEL FOR TTS REPLY IF USER IS IN VOICE =====
-    if (shouldUseVoiceTts && audioBuffer && !message.voiceSignal?.aborted) {
+    if (shouldUseVoiceTts && audioBuffer && !message.voiceSignal?.aborted && !liveCalls.has(message.guild?.id)) {
         try {
             const connection = joinVoiceChannel({
                 channelId: memberVoiceChannel.id,
