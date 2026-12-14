@@ -2304,21 +2304,25 @@ async function runChatGptReply(message) {
             openai.responses.create = async (body, options) => {
                 if (body.model !== 'gpt-6-astra') return createResponse(body, options);
                 const catalog = await getModelCatalog(openai);
-                if (catalog.models.some(entry => entry.id === 'gpt-live') &&
-                    (catalog.rejected.get('responses:gpt-live') || 0) <= Date.now()) {
+                if ((catalog.rejected.get('responses:gpt-live') || 0) <= Date.now()) {
                     const choice = openai.discordModelChoice;
                     try {
                         openai.discordModelChoice = undefined;
-                        return await createResponse({ ...body, model: 'gpt-live' }, options);
+                        const result = await createResponse({ ...body, model: 'gpt-live' }, options);
+                        console.info('[VoiceChat] Requested gpt-live; returned model:', result?.model ?? 'not reported');
+                        return result;
                     } catch (err) {
-                        if (![400, 404].includes(err.status) || !['model_not_found', 'invalid_model', 'unsupported_model', 'unsupported_parameter', 'unsupported_value'].includes(err.code || err.error?.code)) throw err;
+                        const code = err.code || err.error?.code;
+                        if (![400, 404].includes(err.status) || !['model_not_found', 'invalid_model', 'unsupported_model', 'unsupported_parameter', 'unsupported_value'].includes(code)) throw err;
                         catalog.rejected.set('responses:gpt-live', Date.now() + 3_600_000);
-                        console.warn('[VoiceChat] gpt-live incompatible; using chat model.');
+                        console.warn('[VoiceChat] gpt-live rejected for 1 hour:', code, err.param || err.error?.param);
                     } finally {
                         openai.discordModelChoice = choice;
                     }
                 }
-                return createResponse(body, options);
+                const result = await createResponse(body, options);
+                console.warn('[VoiceChat] gpt-live on cooldown; fallback model:', result?.model ?? 'not reported');
+                return result;
             };
         }
     }
