@@ -1,28 +1,10 @@
 const WebSocket = require("ws");
-const { PassThrough } = require("node:stream");
 const { createHash } = require("node:crypto");
 
-// Discord raw audio is 48 kHz stereo. Live sends 24 kHz mono PCM16LE.
-function discordPcm(bytes) {
-    if (bytes.length % 2) throw new Error("Incomplete PCM sample");
-    const out = Buffer.allocUnsafe(bytes.length * 4);
-    for (let i = 0; i < bytes.length; i += 2) {
-        const sample = bytes.readInt16LE(i);
-        out.fill(bytes.subarray(i, i + 2), i * 4, i * 4 + 8);
-    }
-    return out;
-}
-
-function createLiveVoice(connection, { Socket = WebSocket, voice = require("@discordjs/voice") } = {}) {
-    let current;
-    function stop() {
-        current?.close();
-    }
-
-    function ask(userId, query, fallback) {
-        if (current?.userId !== userId) stop();
-        if (current) return current.enqueue(query, fallback);
-
+// One isolated Live turn. Discord playback always uses the shared Fish Audio path.
+function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, timeout = 45000 } = {}) {
+    return new Promise((resolve, reject) => {
+        signal?.throwIfAborted();
         const socket = new Socket("wss://api.openai.com/v1/live/sessions", {
             headers: {
                 Authorization: "Bearer " + process.env.OPENAI_API_KEY,
@@ -30,66 +12,41 @@ function createLiveVoice(connection, { Socket = WebSocket, voice = require("@dis
             },
             handshakeTimeout: 8000,
         });
-        const player = voice.createAudioPlayer();
-        const queue = [];
-        let ready = false, closing = false, stream, subscription, silence, drain, deadline, shutdown;
+        let started = false, finished = false, transcript = "";
+        let silence, quiet, shutdown;
+        const deadline = setTimeout(() => finish(new Error("Live timeout")), timeout);
         const send = event => socket.send(JSON.stringify(event));
-        const session = current = { userId, close, enqueue };
+        const abort = () => finish(new Error("Voice session stopped"));
+        signal?.addEventListener("abort", abort, { once: true });
 
-        function close() {
-            if (closing) return;
-            closing = true;
-            if (current === session) current = undefined;
-            clearInterval(silence);
-            clearTimeout(drain);
+        function finish(error) {
+            if (finished) return;
+            finished = true;
             clearTimeout(deadline);
-            stream?.end();
-            player.stop(true);
-            subscription?.unsubscribe();
-            if (socket.readyState === WebSocket.OPEN && ready) {
+            clearTimeout(quiet);
+            clearInterval(silence);
+            signal?.removeEventListener("abort", abort);
+            if (error) reject(error);
+            else resolve(transcript.trim());
+            if (socket.readyState === WebSocket.OPEN && started) {
                 send({ type: "session.close" });
                 shutdown = setTimeout(() => socket.terminate(), 15000);
             } else if (socket.readyState < WebSocket.CLOSING) socket.terminate();
         }
-        function fail(reason) {
-            if (closing) return;
-            console.warn("[VoiceChat] GPT-Live:", reason);
-            close();
-            // Only retry requests that have not produced speech.
-            for (const turn of queue.splice(0)) turn.fallback();
-        }
-        function enqueue(text, retry) {
-            queue.push({ text, fallback: retry });
-            if (queue.length === 1 && ready) dispatch();
-        }
-        function dispatch() {
-            clearTimeout(deadline);
-            deadline = setTimeout(() => fail("No audio received"), 20000);
-            send({
-                type: "session.thinking.append", delegation_id: null,
-                content: "The caller said " + JSON.stringify(queue[0].text) + ". Reply aloud now.",
-            });
-        }
-        enqueue(query, fallback);
-        deadline = setTimeout(() => fail("Startup timeout"), 12000);
-        player.on("error", error => fail(error.message));
-        player.on(voice.AudioPlayerStatus.Idle, () => {
-            if (closing || stream) return;
-            if (queue.length) dispatch();
-        });
+
         socket.on("open", () => send({
             type: "session.start",
             session: {
                 model: "gpt-live-1.1",
-                instructions: "You are Bismuth Assistant in Discord. Answer briefly in the caller's language. Only speak when asked. You cannot perform Discord actions.",
-                audio: { format: { type: "audio/pcm", rate: 24000 }, output: { voice: "marin" } },
+                instructions: "You are Bismuth Assistant in Discord. Answer in one or two short sentences in the caller's language. Do not claim to have performed Discord actions.",
+                audio: { format: { type: "audio/pcm", rate: 24000 } },
                 delegation: { type: "responses", responses: { model: "gpt-6-astra" } },
             },
         }));
-        socket.on("error", error => fail(error.message));
+        socket.on("error", finish);
         socket.on("close", () => {
             clearTimeout(shutdown);
-            fail("Connection closed");
+            finish(new Error("Live disconnected"));
         });
         socket.on("message", data => {
             try {
@@ -97,44 +54,33 @@ function createLiveVoice(connection, { Socket = WebSocket, voice = require("@dis
                 if (event.type === "session.closed") {
                     clearTimeout(shutdown);
                     socket.close();
-                    return fail("Session ended");
+                    return finish(transcript.trim() ? null : new Error("Empty Live reply"));
                 }
-                if (closing) return;
-                if (event.type === "error") return fail(event.error?.code || "API error");
-                if (event.type === "session.started" && !ready) {
-                    ready = true;
-                    // Keep the audio clock running without forwarding ambient Discord speech.
+                if (finished) return;
+                if (event.type === "error") return finish(new Error(event.error?.code || "Live API error"));
+                if (event.type === "session.started" && !started) {
+                    started = true;
+                    // Maintain the audio clock without sending background conversations.
                     const frame = { type: "session.input_audio.append", audio: Buffer.alloc(1920).toString("base64") };
                     silence = setInterval(() => {
                         if (socket.readyState === WebSocket.OPEN && socket.bufferedAmount < 96000) send(frame);
                     }, 40);
-                    dispatch();
+                    send({
+                        type: "session.thinking.append", delegation_id: null,
+                        content: "The caller said " + JSON.stringify(query) + ". Reply aloud now.",
+                    });
                 }
-                if (!ready || event.type !== "session.output_audio.delta" || !event.delta) return;
-                const pcm = discordPcm(Buffer.from(event.delta, "base64"));
-                if (!pcm.length) return;
-                if (!stream) {
-                    stream = new PassThrough();
-                    const resource = voice.createAudioResource(stream, { inputType: voice.StreamType.Raw });
-                    subscription = connection.subscribe(player);
-                    if (!subscription) return fail("Discord connection unavailable");
-                    player.play(resource);
-                    queue.shift();
+                if (!started) return;
+                if (event.type === "session.output_transcript.delta") transcript += event.delta || "";
+                // Live has no audio-done event. Discard the native audio but use its
+                // timing to avoid cutting off text during pauses between words.
+                if (transcript.trim() && ["session.output_transcript.delta", "session.output_audio.delta"].includes(event.type)) {
+                    clearTimeout(quiet);
+                    quiet = setTimeout(() => finish(), gap);
                 }
-                stream.write(pcm);
-                clearTimeout(deadline);
-                deadline = setTimeout(close, 25000);
-                // Live has no audio-done event. Flush after a gap and allow later bursts.
-                clearTimeout(drain);
-                drain = setTimeout(() => {
-                    const finished = stream;
-                    stream = undefined;
-                    finished.end();
-                }, 1200);
-            } catch (error) { fail(error.message); }
+            } catch (error) { finish(error); }
         });
-    }
-    return { ask, stop };
+    });
 }
 
-module.exports = { createLiveVoice, discordPcm };
+module.exports = { liveReply };

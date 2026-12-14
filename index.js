@@ -1445,9 +1445,10 @@ function startVoiceAssistant(connection, voiceChannel, textChannel) {
         return false;
     }
 
+    const controller = new AbortController();
     const consumer = async ({ member, getTranscript }) => {
         const text = await getTranscript();
-        if (!text) { return; }
+        if (!text || controller.signal.aborted) { return; }
         const query = extractWakeQuery(text);
         if (query === null) {
             // Heard and transcribed, but no wake word — log it so "the bot ignored me" is
@@ -1462,6 +1463,7 @@ function startVoiceAssistant(connection, voiceChannel, textChannel) {
         } catch { /* ignore */ }
         const synthetic = makeSyntheticMessage(member, voiceChannel, textChannel, query || "Hello");
         try {
+            synthetic.voiceSignal = controller.signal;
             await runChatGptReply(synthetic);
         } catch (e) {
             console.error("[VoiceChat] reply pipeline error:", e?.message || e);
@@ -1469,7 +1471,7 @@ function startVoiceAssistant(connection, voiceChannel, textChannel) {
     };
 
     const remove = addVoiceConsumer(connection, voiceChannel, consumer);
-    voiceAssistants.set(guildId, { remove, idleTimer: null, textChannel });
+    voiceAssistants.set(guildId, { controller, remove, idleTimer: null, textChannel });
     bumpAssistantIdle(guildId);
     return true;
 }
@@ -1478,6 +1480,7 @@ function stopVoiceAssistant(guildId, skipRemove = false) {
     const a = voiceAssistants.get(guildId);
     if (!a) { return false; }
     if (a.idleTimer) { clearTimeout(a.idleTimer); }
+    a.controller.abort();
     if (!skipRemove) { try { a.remove(); } catch { /* ignore */ } }
     voiceAssistants.delete(guildId);
     return true;
@@ -2298,51 +2301,6 @@ async function runChatGptReply(message) {
     const openai = new OpenAI(content);
     if (!useLocalAi) {
         openai.discordModelChoice = readModelChoice(message.author.id, 'chat');
-        // Wake-word turns use synthetic messages rather than Discord Message instances.
-        if (message.guild && !(message instanceof require('discord.js').Message)) {
-            const createResponse = openai.responses.create.bind(openai.responses);
-            const liveModel = 'gpt-live-1.1';
-            const liveKey = `live/sessions:${liveModel}`;
-            let useFallback = false;
-            openai.responses.create = async (body, options) => {
-                if (body.model !== 'gpt-6-astra' || useFallback) return createResponse(body, options);
-                const catalog = await getModelCatalog(openai);
-                if ((catalog.rejected.get(liveKey) || 0) <= Date.now()) {
-                    try {
-                        // Only accept inline replies; session metadata is not assistant output.
-                        const data = await openai.post('/live/sessions', {
-                            ...options, timeout: 15000, maxRetries: 0,
-                            body: {
-                                model: liveModel,
-                                input: [{ role: 'system', content: `Requested voice model: ${liveModel}.` }, ...body.input],
-                                tools: body.tools, tool_choice: body.tool_choice
-                            }
-                        });
-                        const reply = data?.response ?? data;
-                        const output = Array.isArray(reply?.output) ? reply.output : [];
-                        const text = typeof reply?.output_text === 'string' ? reply.output_text : output
-                            .filter(item => item?.type === 'message' && item.role === 'assistant')
-                            .flatMap(item => Array.isArray(item.content) ? item.content : [])
-                            .filter(part => part?.type === 'output_text').map(part => part.text).join('');
-                        if (!text.trim() && !output.some(item => item?.type === 'function_call')) {
-                            throw Object.assign(new Error('No inline reply'), { code: data?.id || data?.session ? 'session_without_reply' : 'unsupported_live_response' });
-                        }
-                        console.info('[VoiceChat] Requested', liveModel, 'returned model:', reply.model ?? data.model ?? 'not reported');
-                        return { output, output_text: text, model: reply.model ?? data.model, usage: reply.usage };
-                    } catch (err) {
-                        if (options?.signal?.aborted) throw err;
-                        const code = err.code || err.error?.code || err.name;
-                        const cooldown = [400, 404, 405, 422].includes(err.status) || ['session_without_reply', 'unsupported_live_response'].includes(code);
-                        if (cooldown) catalog.rejected.set(liveKey, Date.now() + 300000);
-                        console.warn('[VoiceChat]', liveModel, err.status, code, cooldown ? '5 minute cooldown' : 'fallback this turn');
-                    }
-                }
-                useFallback = true;
-                const result = await createResponse(body, options);
-                console.warn('[VoiceChat] fallback model:', result?.model ?? 'not reported');
-                return result;
-            };
-        }
     }
     if (useLocalAi) console.log("Using local AI");
 
@@ -4689,7 +4647,18 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
         };
         baseRequest.tools = tools.filter(tool => tool.name !== "describe_image");
     }
-    let response = await openai.responses.create({ ...baseRequest, input: conversation });
+    let response;
+    if (message._fromVoice) {
+        try {
+            const text = await require("./live-voice").liveReply(message.author.id, cleaned, message.voiceSignal);
+            response = { output: [], output_text: text };
+        } catch (error) {
+            if (message.voiceSignal?.aborted) return;
+            console.warn("[VoiceChat] GPT-Live unavailable, using Responses:", error.message);
+        }
+    }
+    response ??= await openai.responses.create({ ...baseRequest, input: conversation });
+    if (message.voiceSignal?.aborted) return;
 
     // ====== EXECUTE TOOL CALLS (LOOP UNTIL THE MODEL STOPS REQUESTING TOOLS) ======
     // The model often needs several sequential rounds (e.g. list files -> read lines ->
@@ -4892,6 +4861,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
         }
     }
 
+    if (message.voiceSignal?.aborted) return;
     // ====== SEND TEXT ======
     const sendFinalText = async (content) => {
         const payload = { content, attachments: [], files, allowedMentions: { parse: [], users: [message.author.id, client.user.id], repliedUser: false } };
@@ -4954,7 +4924,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
     for (const applyEdit of approvedCodeEdits.splice(0)) await applyEdit();
 
     // ===== JOIN VOICE CHANNEL FOR TTS REPLY IF USER IS IN VOICE =====
-    if (shouldUseVoiceTts && audioBuffer) {
+    if (shouldUseVoiceTts && audioBuffer && !message.voiceSignal?.aborted) {
         try {
             const connection = joinVoiceChannel({
                 channelId: memberVoiceChannel.id,
@@ -4980,6 +4950,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
             const player = createAudioPlayer();
             const resource = createAudioResource(audioStream, { inputType: StreamType.Arbitrary });
 
+            player.on('error', error => console.error('[VoiceChat] Fish playback failed:', error.message));
             player.play(resource);
             connection.subscribe(player);
 
