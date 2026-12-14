@@ -150,4 +150,4 @@ function discordPlayback(connection, signal, voice = require("@discordjs/voice")
     return { write, stop, end: () => stream?.end(), get spoken() { return spoken && !failed; } };
 }
 
-module.exports = { liveReply, discordPlayback };
+module.exports = { liveReply, discordPlayback, discordAudio };

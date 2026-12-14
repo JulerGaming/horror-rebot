@@ -1083,6 +1083,7 @@ const VOICE_MAX_BYTES = VOICE_PCM_BYTES_PER_SEC * 30; // hard cap ~30s per utter
 const VOICE_SILENCE_MS = 1000; // end an utterance after 1s of silence
 
 const voiceCaptures = new Map(); // guildId -> { connection, voiceChannel, consumers:Set, recording:Set, onSpeakingStart, receiver }
+const liveCalls = new Map();
 
 // Wraps raw PCM (s16le) in a minimal WAV container so Whisper can read it.
 function pcmToWav(pcm, sampleRate = VOICE_PCM_SAMPLE_RATE, channels = VOICE_PCM_CHANNELS, bitDepth = 16) {
@@ -1133,6 +1134,8 @@ function ensureVoiceCapture(connection, voiceChannel) {
     const consumers = new Set();
 
     const startCapture = async (userId) => {
+        const call = liveCalls.get(guildId);
+        if (call && call.userId !== userId && !activeVoiceModeration.has(guildId)) return;
         if (recording.has(userId)) { return; }       // already capturing this user
         if (consumers.size === 0) { return; }
         recording.add(userId); // claim the slot BEFORE any await so we can't double-subscribe
@@ -1169,6 +1172,12 @@ function ensureVoiceCapture(connection, voiceChannel) {
         const pcmStream = opusStream.pipe(decoder);
 
         pcmStream.on("data", (chunk) => {
+            const current = liveCalls.get(guildId);
+            if (current) {
+                current.push(userId, chunk);
+                if (current.userId === userId) guard?.refresh();
+                if (!activeVoiceModeration.has(guildId)) return;
+            }
             if (total < VOICE_MAX_BYTES) {
                 chunks.push(chunk);
                 total += chunk.length;
@@ -1259,6 +1268,8 @@ function ensureVoiceCapture(connection, voiceChannel) {
 
     // Tear everything down if the connection goes away (e.g. /leavevoice or a disconnect).
     connection.once(VoiceConnectionStatus.Destroyed, () => {
+        if (voiceCaptures.get(guildId) !== cap) return;
+        liveCalls.get(guildId)?.close("disconnected");
         try { receiver?.speaking?.off?.("start", onSpeakingStart); } catch { /* ignore */ }
         voiceCaptures.delete(guildId);
         activeVoiceModeration.delete(guildId);
@@ -1496,6 +1507,60 @@ function stopVoiceAssistant(guildId, skipRemove = false) {
     voiceAssistants.delete(guildId);
     return true;
 }
+
+client.on(Events.VoiceStateUpdate, (_, state) => {
+    const call = liveCalls.get(state.guild.id);
+    if (call && (state.id === call.userId || state.id === client.user.id) && state.channelId !== call.channelId) {
+        call.close("left voice");
+    }
+});
+
+client.on("messageCreate", async message => {
+    if (!message.guild || message.author.bot || message.webhookId) return;
+    const command = message.content.trim().toLowerCase();
+    if (!["!call", "!hangup"].includes(command)) return;
+    const guildId = message.guild.id;
+    const notify = content => message.channel.send({ content, allowedMentions: { parse: [] } }).catch(() => {});
+    const current = liveCalls.get(guildId);
+    if (command === "!hangup") {
+        if (current?.userId === message.author.id) current.close();
+        else await notify("You don't have an active call.");
+        return;
+    }
+    if (!configl.chatgptintegration.enabled || !configl.basics.vc.enabled) return notify("Voice chat is disabled.");
+    const channel = message.member?.voice?.channel;
+    if (!channel) return notify("Join a voice channel first.");
+    if (current) return notify("A call is already active in this server.");
+    let connection = getVoiceConnection(guildId);
+    if (connection && connection.joinConfig.channelId !== channel.id) return notify("I'm in another voice channel.");
+    try {
+        if (!connection) connection = joinVoiceChannel({
+            guildId, channelId: channel.id, adapterCreator: message.guild.voiceAdapterCreator, selfDeaf: false,
+        });
+        else if (connection.joinConfig.selfDeaf) connection.rejoin({ selfDeaf: false, selfMute: false });
+        await entersState(connection, VoiceConnectionStatus.Ready, 15000);
+        if (liveCalls.has(guildId) || message.member.voice.channelId !== channel.id || connection.joinConfig.channelId !== channel.id) return;
+        stopVoiceAssistant(guildId);
+        let remove;
+        const call = require("./live-call").startCall({
+            connection, userId: message.author.id,
+            onReady: () => notify("Live call connected. Only your microphone streams to GPT-Live. Everyone in voice can hear my replies. Type `!hangup` to stop."),
+            onEnd(reason) {
+                liveCalls.delete(guildId);
+                remove?.();
+                notify("Voice call ended (" + reason + ").");
+                if (!activeVoiceModeration.has(guildId) && connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
+            },
+        });
+        call.channelId = channel.id;
+        liveCalls.set(guildId, call);
+        remove = addVoiceConsumer(connection, channel, () => {});
+    } catch (error) {
+        console.warn("[VoiceChat] Call setup failed:", error.message);
+        if (!liveCalls.has(guildId)) destroyVoiceConnectionIfNotSpeaking(guildId);
+        await notify("Couldn't connect the voice call. Check my Connect and Speak permissions.");
+    }
+});
 
 console.log("Clearing old issues...");
 fs.writeFileSync(path.join(__dirname, "public", "issues.txt"), "", "utf-8");
@@ -4868,7 +4933,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
     saveChatMemory();
 
     const memberVoiceChannel = member?.voice?.channel;
-    const shouldUseVoiceTts = Boolean(!liveSpoken && memberVoiceChannel && configl.basics.vc.enabled);
+    const shouldUseVoiceTts = Boolean(!liveCalls.has(message.guild?.id) && !liveSpoken && memberVoiceChannel && configl.basics.vc.enabled);
     let audioBuffer = null;
 
     // Voice users should keep seeing a typing indicator while Fish Audio processes
