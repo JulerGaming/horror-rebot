@@ -13,7 +13,24 @@ function downsample(pcm) {
     return mono;
 }
 
-function startCall({ userId, connection, onReady, onEnd, Socket = WebSocket, playback = discordPlayback }) {
+// Consume the same 40 ms from each speaker, preserving overlapping speech.
+function mixFrame(pending) {
+    const sums = new Int32Array(960);
+    const frame = Buffer.alloc(1920);
+    for (const [id, bytes] of pending) {
+        const length = Math.min(bytes.length, frame.length);
+        for (let i = 0; i < length; i += 2) sums[i / 2] += bytes.readInt16LE(i);
+        if (bytes.length <= frame.length) pending.delete(id);
+        else pending.set(id, bytes.subarray(frame.length));
+    }
+    let peak = 32767;
+    for (const sample of sums) peak = Math.max(peak, Math.abs(sample));
+    const gain = 32767 / peak;
+    for (let i = 0; i < sums.length; i++) frame.writeInt16LE(Math.round(sums[i] * gain), i * 2);
+    return frame;
+}
+
+function startCall({ userId, everyone = false, connection, onReady, onEnd, Socket = WebSocket, playback = discordPlayback }) {
     const socket = new Socket("wss://api.openai.com/v1/live/sessions", {
         headers: {
             Authorization: "Bearer " + process.env.OPENAI_API_KEY,
@@ -25,7 +42,8 @@ function startCall({ userId, connection, onReady, onEnd, Socket = WebSocket, pla
     const output = playback(connection, controller.signal);
     const convert = discordAudio();
     const send = event => socket.send(JSON.stringify(event));
-    let ready = false, closed = false, pending = Buffer.alloc(0), clock, shutdown;
+    const pending = new Map();
+    let ready = false, closed = false, clock, shutdown;
     let lastSpeech = Date.now();
     const startup = setTimeout(() => close("startup timeout"), 12000);
     function close(reason = "ended") {
@@ -33,7 +51,7 @@ function startCall({ userId, connection, onReady, onEnd, Socket = WebSocket, pla
         closed = true;
         clearTimeout(startup);
         clearInterval(clock);
-        pending = Buffer.alloc(0);
+        pending.clear();
         controller.abort();
         if (ready && socket.readyState === WebSocket.OPEN) {
             send({ type: "session.close" });
@@ -42,19 +60,20 @@ function startCall({ userId, connection, onReady, onEnd, Socket = WebSocket, pla
         onEnd(reason);
     }
     function push(id, pcm) {
-        if (closed || !ready || id !== userId) return;
+        if (closed || !ready || (!everyone && id !== userId)) return;
         const mono = downsample(pcm);
         for (let i = 0; i < mono.length; i += 2) {
             if (Math.abs(mono.readInt16LE(i)) > 250) { lastSpeech = Date.now(); break; }
         }
         // Bound jitter to half a second so delayed packets cannot build a long backlog.
-        pending = Buffer.concat([pending, mono]).subarray(-24000);
+        pending.set(id, Buffer.concat([pending.get(id) || Buffer.alloc(0), mono]).subarray(-24000));
     }
     socket.on("open", () => send({
         type: "session.start",
         session: {
             model: "gpt-live-1.1",
-            instructions: "You are Bismuth Assistant in a live Discord voice call. Talk naturally, match the caller's language and energy, and keep turns brief. Listen when interrupted. You cannot perform Discord actions.",
+            instructions: "You are Bismuth Assistant in a live Discord voice call. Talk naturally, match the caller's language and energy, and keep turns brief. Listen when interrupted. You cannot perform Discord actions." +
+                (everyone ? " Several people can speak. Give them room to finish and ask for clarification if voices overlap." : ""),
             audio: { format: { type: "audio/pcm", rate: 24000 }, output: { voice: "marin" } },
             delegation: { type: "responses", responses: { model: "gpt-6-astra" } },
         },
@@ -77,9 +96,7 @@ function startCall({ userId, connection, onReady, onEnd, Socket = WebSocket, pla
                 clock = setInterval(() => {
                     if (Date.now() - lastSpeech > 90000) return close("90 seconds of inactivity");
                     if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 96000) return close("connection stalled");
-                    const frame = Buffer.alloc(1920);
-                    pending.copy(frame);
-                    pending = pending.subarray(frame.length);
+                    const frame = mixFrame(pending);
                     send({ type: "session.input_audio.append", audio: frame.toString("base64") });
                 }, 40);
                 onReady();
@@ -94,6 +111,6 @@ function startCall({ userId, connection, onReady, onEnd, Socket = WebSocket, pla
         clearTimeout(shutdown);
         close("disconnected");
     });
-    return { userId, push, close };
+    return { userId, everyone, push, close, dropSpeaker: id => pending.delete(id) };
 }
 module.exports = { startCall, downsample };

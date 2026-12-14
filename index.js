@@ -1135,7 +1135,7 @@ function ensureVoiceCapture(connection, voiceChannel) {
 
     const startCapture = async (userId) => {
         const call = liveCalls.get(guildId);
-        if (call && call.userId !== userId && !activeVoiceModeration.has(guildId)) return;
+        if (call && !call.everyone && call.userId !== userId && !activeVoiceModeration.has(guildId)) return;
         if (recording.has(userId)) { return; }       // already capturing this user
         if (consumers.size === 0) { return; }
         recording.add(userId); // claim the slot BEFORE any await so we can't double-subscribe
@@ -1174,8 +1174,8 @@ function ensureVoiceCapture(connection, voiceChannel) {
         pcmStream.on("data", (chunk) => {
             const current = liveCalls.get(guildId);
             if (current) {
-                current.push(userId, chunk);
-                if (current.userId === userId && !activeVoiceModeration.has(guildId)) guard?.refresh();
+                if (member.voice.channelId === current.channelId) current.push(userId, chunk);
+                if ((current.everyone || current.userId === userId) && !activeVoiceModeration.has(guildId)) guard?.refresh();
                 if (!activeVoiceModeration.has(guildId)) return;
             }
             if (total < VOICE_MAX_BYTES) {
@@ -1510,6 +1510,7 @@ function stopVoiceAssistant(guildId, skipRemove = false) {
 
 client.on(Events.VoiceStateUpdate, (_, state) => {
     const call = liveCalls.get(state.guild.id);
+    if (call?.everyone && state.channelId !== call.channelId) call.dropSpeaker(state.id);
     if (call && (state.id === call.userId || state.id === client.user.id) && state.channelId !== call.channelId) {
         call.close("left voice");
     }
@@ -1517,8 +1518,9 @@ client.on(Events.VoiceStateUpdate, (_, state) => {
 
 client.on("messageCreate", async message => {
     if (!message.guild || message.author.bot || message.webhookId) return;
-    const command = message.content.trim().toLowerCase();
-    if (!["!call", "!hangup"].includes(command)) return;
+    const command = message.content.trim().toLowerCase().replace(/\s+/g, " ");
+    const everyone = command === "!call everyone";
+    if (!everyone && !["!call", "!hangup"].includes(command)) return;
     const guildId = message.guild.id;
     const notify = content => message.channel.send({ content, allowedMentions: { parse: [] } }).catch(() => {});
     const current = liveCalls.get(guildId);
@@ -1543,12 +1545,18 @@ client.on("messageCreate", async message => {
         if (message.member.voice.channelId !== channel.id) return destroyVoiceConnectionIfNotSpeaking(guildId);
         let remove;
         const call = require("./live-call").startCall({
-            connection, userId: message.author.id,
-            onReady: () => notify("Live call connected. Only your microphone streams to GPT-Live. Everyone in voice can hear my replies. Type `!hangup` to stop."),
+            connection, userId: message.author.id, everyone,
+            onReady() {
+                if (!everyone) return notify("Live call connected. Only your microphone streams to GPT-Live. Everyone in voice can hear my replies. Type `!hangup` to stop.");
+                const notice = "Group call connected. Everyone speaking in this voice channel streams to GPT-Live. The person who started the call can type `!hangup` to stop.";
+                notify(notice);
+                if (channel.id !== message.channel.id) channel.send?.(notice).catch(() => {});
+            },
             onEnd(reason) {
                 liveCalls.delete(guildId);
                 remove?.();
                 notify("Voice call ended (" + reason + ").");
+                if (everyone && channel.id !== message.channel.id) channel.send?.("Group voice call ended.").catch(() => {});
                 if (!activeVoiceModeration.has(guildId) && connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
             },
         });
