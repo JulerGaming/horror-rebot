@@ -2301,27 +2301,45 @@ async function runChatGptReply(message) {
         // Wake-word turns use synthetic messages rather than Discord Message instances.
         if (message.guild && !(message instanceof require('discord.js').Message)) {
             const createResponse = openai.responses.create.bind(openai.responses);
+            const liveModel = 'gpt-live-1.1';
+            const liveKey = `live/sessions:${liveModel}`;
+            let useFallback = false;
             openai.responses.create = async (body, options) => {
-                if (body.model !== 'gpt-6-astra') return createResponse(body, options);
+                if (body.model !== 'gpt-6-astra' || useFallback) return createResponse(body, options);
                 const catalog = await getModelCatalog(openai);
-                if ((catalog.rejected.get('responses:gpt-live') || 0) <= Date.now()) {
-                    const choice = openai.discordModelChoice;
+                if ((catalog.rejected.get(liveKey) || 0) <= Date.now()) {
                     try {
-                        openai.discordModelChoice = undefined;
-                        const result = await createResponse({ ...body, model: 'gpt-live' }, options);
-                        console.info('[VoiceChat] Requested gpt-live; returned model:', result?.model ?? 'not reported');
-                        return result;
+                        // Only accept inline replies; session metadata is not assistant output.
+                        const data = await openai.post('/live/sessions', {
+                            ...options, timeout: 15000, maxRetries: 0,
+                            body: {
+                                model: liveModel,
+                                input: [{ role: 'system', content: `Requested voice model: ${liveModel}.` }, ...body.input],
+                                tools: body.tools, tool_choice: body.tool_choice
+                            }
+                        });
+                        const reply = data?.response ?? data;
+                        const output = Array.isArray(reply?.output) ? reply.output : [];
+                        const text = typeof reply?.output_text === 'string' ? reply.output_text : output
+                            .filter(item => item?.type === 'message' && item.role === 'assistant')
+                            .flatMap(item => Array.isArray(item.content) ? item.content : [])
+                            .filter(part => part?.type === 'output_text').map(part => part.text).join('');
+                        if (!text.trim() && !output.some(item => item?.type === 'function_call')) {
+                            throw Object.assign(new Error('No inline reply'), { code: data?.id || data?.session ? 'session_without_reply' : 'unsupported_live_response' });
+                        }
+                        console.info('[VoiceChat] Requested', liveModel, 'returned model:', reply.model ?? data.model ?? 'not reported');
+                        return { output, output_text: text, model: reply.model ?? data.model, usage: reply.usage };
                     } catch (err) {
-                        const code = err.code || err.error?.code;
-                        if (![400, 404].includes(err.status) || !['model_not_found', 'invalid_model', 'unsupported_model', 'unsupported_parameter', 'unsupported_value'].includes(code)) throw err;
-                        catalog.rejected.set('responses:gpt-live', Date.now() + 3_600_000);
-                        console.warn('[VoiceChat] gpt-live rejected for 1 hour:', code, err.param || err.error?.param);
-                    } finally {
-                        openai.discordModelChoice = choice;
+                        if (options?.signal?.aborted) throw err;
+                        const code = err.code || err.error?.code || err.name;
+                        const cooldown = [400, 404, 405, 422].includes(err.status) || ['session_without_reply', 'unsupported_live_response'].includes(code);
+                        if (cooldown) catalog.rejected.set(liveKey, Date.now() + 300000);
+                        console.warn('[VoiceChat]', liveModel, err.status, code, cooldown ? '5 minute cooldown' : 'fallback this turn');
                     }
                 }
+                useFallback = true;
                 const result = await createResponse(body, options);
-                console.warn('[VoiceChat] gpt-live on cooldown; fallback model:', result?.model ?? 'not reported');
+                console.warn('[VoiceChat] fallback model:', result?.model ?? 'not reported');
                 return result;
             };
         }
