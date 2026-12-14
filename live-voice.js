@@ -60,7 +60,7 @@ function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, time
             session: {
                 model: "gpt-live-1.1",
                 instructions: "You are Bismuth Assistant in Discord. Speak naturally with lively intonation and playful humor when appropriate. Match the caller's energy and language. Keep answers short. Do not claim to have performed Discord actions.",
-                audio: { format: { type: "audio/pcm", rate: 24000 }, output: { voice: "marin" } },
+                audio: { format: { type: "audio/pcm", rate: 24000 }, output: { voice: "coral" } },
                 delegation: { type: "responses", responses: { model: "gpt-6-astra" } },
             },
         }));
