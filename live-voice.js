@@ -14,7 +14,9 @@ function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, time
         });
         let started = false, finished = false, transcript = "";
         let silence, quiet, shutdown;
-        const deadline = setTimeout(() => finish(new Error("Live timeout")), timeout);
+        const deadline = setTimeout(() => finish(new Error(started
+            ? (transcript.trim() ? "Live transcript did not settle" : "Live returned no transcript")
+            : "Live session did not start")), timeout);
         const send = event => socket.send(JSON.stringify(event));
         const abort = () => finish(new Error("Voice session stopped"));
         signal?.addEventListener("abort", abort, { once: true });
@@ -71,11 +73,11 @@ function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, time
                             ". The caller said " + JSON.stringify(query) + ". Reply aloud now.",
                     });
                 }
-                if (!started) return;
-                if (event.type === "session.output_transcript.delta") transcript += event.delta || "";
-                // Live has no audio-done event. Discard the native audio but use its
-                // timing to avoid cutting off text during pauses between words.
-                if (transcript.trim() && ["session.output_transcript.delta", "session.output_audio.delta"].includes(event.type)) {
+                // Live continues sending audio frames during silence. Only new
+                // transcript text should delay handing the reply to Fish Audio.
+                if (!started || event.type !== "session.output_transcript.delta" || !event.delta) return;
+                transcript += event.delta;
+                if (transcript.trim()) {
                     clearTimeout(quiet);
                     quiet = setTimeout(() => finish(), gap);
                 }

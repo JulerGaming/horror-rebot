@@ -35,6 +35,17 @@ test("only transcript text reaches Fish, in order", async () => {
     assert.equal(socket.sent.at(-1).type, "session.close");
     socket.receive("session.closed");
 });
+test("continuous audio after speech does not delay transcript completion", async () => {
+    const { socket, result } = start(250);
+    socket.receive("session.output_transcript.delta", "Four.");
+    const frames = setInterval(() => socket.receive("session.output_audio.delta", "AAAA"), 1);
+    try {
+        assert.equal(await result, "Four.");
+    } finally {
+        clearInterval(frames);
+        socket.receive("session.closed");
+    }
+});
 test("API rejection allows fallback", async () => {
     const { socket, result } = start();
     socket.receive("error");
@@ -55,6 +66,6 @@ test("leaving voice cancels the turn", async () => {
 });
 test("missing transcript times out", async () => {
     const { socket, result } = start(10);
-    await assert.rejects(result, /timeout/);
+    await assert.rejects(result, /no transcript/);
     socket.receive("session.closed");
 });
