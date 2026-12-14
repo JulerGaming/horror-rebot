@@ -1,24 +1,7 @@
 const WebSocket = require("ws");
 const { createHash } = require("node:crypto");
 
-// Convert 24 kHz mono PCM16 to Discord's 48 kHz stereo raw stream.
-function discordAudio() {
-    let previous;
-    return bytes => {
-        if (bytes.length % 2) throw new Error("Invalid Live PCM frame");
-        const stereo = Buffer.allocUnsafe(bytes.length * 4);
-        for (let i = 0; i < bytes.length; i += 2) {
-            const sample = bytes.readInt16LE(i);
-            const mid = ((previous ?? sample) + sample) >> 1;
-            stereo.writeInt16LE(mid, i * 4);
-            stereo.writeInt16LE(mid, i * 4 + 2);
-            stereo.writeInt16LE(sample, i * 4 + 4);
-            stereo.writeInt16LE(sample, i * 4 + 6);
-            previous = sample;
-        }
-        return stereo;
-    };
-}
+const { LIVE_RATE, FRAME_BYTES, discordAudio } = require("./live-pcm");
 
 function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, timeout = 45000, history = [], onAudio } = {}) {
     return new Promise((resolve, reject) => {
@@ -60,7 +43,7 @@ function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, time
             session: {
                 model: "gpt-live-1.1",
                 instructions: "You are Bismuth Assistant in Discord. Speak naturally with lively intonation and playful humor when appropriate. Match the caller's energy and language. Keep answers short. Do not claim to have performed Discord actions.",
-                audio: { format: { type: "audio/pcm", rate: 44100 }, output: { voice: "cedar" } },
+                audio: { format: { type: "audio/pcm", rate: LIVE_RATE }, output: { voice: "cedar" } },
                 delegation: { type: "responses", responses: { model: "gpt-6-astra" } },
             },
         }));
@@ -82,7 +65,7 @@ function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, time
                 if (event.type === "session.started" && !started) {
                     started = true;
                     // Maintain the audio clock without sending background conversations.
-                    const frame = { type: "session.input_audio.append", audio: Buffer.alloc(1920).toString("base64") };
+                    const frame = { type: "session.input_audio.append", audio: Buffer.alloc(FRAME_BYTES).toString("base64") };
                     silence = setInterval(() => {
                         if (socket.readyState === WebSocket.OPEN && socket.bufferedAmount < 96000) send(frame);
                     }, 40);

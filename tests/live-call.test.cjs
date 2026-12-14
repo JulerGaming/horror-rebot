@@ -1,10 +1,30 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter, once } = require("node:events");
-const { startCall, downsample } = require("../live-call");
+const { startCall } = require("../live-call");
+const { microphoneAudio, discordAudio } = require("../live-pcm");
 
 test("downmixes both stereo frames to mono", () => {
-    assert.equal(downsample(Buffer.from([0,0,100,0,200,0,100,0])).readInt16LE(), 100);
+    assert.equal(microphoneAudio()(Buffer.from([0,0,100,0,200,0,100,0])).readInt16LE(), 100);
+});
+
+test("48 kHz round trip preserves speech and rejects aliasing across packet boundaries", () => {
+    for (const hz of [1000, 10000, 16000]) {
+        const input = Buffer.alloc(7680);
+        for (let i = 0; i < 1920; i++) {
+            const sample = Math.round(12000 * Math.sin(2 * Math.PI * hz * i / 48000));
+            input.writeInt16LE(sample, i * 4);
+            input.writeInt16LE(sample, i * 4 + 2);
+        }
+        const mic = microphoneAudio(), out = discordAudio();
+        const halves = [input.subarray(0, 3840), input.subarray(3840)];
+        const result = Buffer.concat(halves.map(chunk => out(mic(chunk))));
+        assert.deepEqual(result, discordAudio()(microphoneAudio()(input)));
+        assert.equal(result.length, input.length);
+        let peak = 0;
+        for (let i = 1024; i < result.length; i += 4) peak = Math.max(peak, Math.abs(result.readInt16LE(i)));
+        assert.ok(hz > 12000 ? peak < 12 : peak > 11900, hz + " Hz peak " + peak);
+    }
 });
 
 for (const everyone of [false, true]) test(everyone ? "group call mixes simultaneous speakers and drops departed speakers" : "caller-only call excludes other speakers", async () => {
@@ -29,7 +49,9 @@ for (const everyone of [false, true]) test(everyone ? "group call mixes simultan
         },
     });
     try {
+        const startup = once(socket, "sent");
         socket.emit("open");
+        assert.equal((await startup)[0].session.audio.format.rate, 24000);
         socket.receive("session.started");
         call.push("other", Buffer.alloc(7680, 3));
         assert.deepEqual(Buffer.from((await once(socket, "sent"))[0].audio, "base64"), Buffer.alloc(1920, everyone ? 3 : 0));
@@ -37,7 +59,9 @@ for (const everyone of [false, true]) test(everyone ? "group call mixes simultan
         call.push("other", Buffer.alloc(15360, 2));
         const [frame] = await once(socket, "sent");
         assert.equal(frame.type, "session.input_audio.append");
-        assert.deepEqual(Buffer.from(frame.audio, "base64"), Buffer.alloc(1920, everyone ? 3 : 1));
+        const mixed = Buffer.from(frame.audio, "base64");
+        assert.equal(mixed.readInt16LE(0), (everyone ? 4 : 1) * 257);
+        assert.deepEqual(mixed.subarray(64), Buffer.alloc(1920 - 64, everyone ? 3 : 1));
         call.dropSpeaker("other");
         assert.deepEqual(Buffer.from((await once(socket, "sent"))[0].audio, "base64"), Buffer.alloc(1920));
         socket.receive("session.output_audio.delta", "ZAA=");

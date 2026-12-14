@@ -21,6 +21,7 @@ function start(timeout = 500, onAudio) {
     const result = liveReply("123", "hello", control.signal, { Socket, gap: 5, timeout, onAudio });
     socket.emit("open");
     assert.deepEqual(socket.sent.map(e => e.type), ["session.start"]);
+    assert.equal(socket.sent[0].session.audio.format.rate, 24000);
     socket.receive("session.started");
     assert.equal(socket.sent[1].type, "session.thinking.append");
     return { socket, result, control };
@@ -32,7 +33,8 @@ test("streams stereo PCM before transcript completion, interpolating across chun
     socket.receive("session.output_transcript.delta", "Hi");
     socket.receive("session.output_audio.delta", "ZAA=");
     socket.receive("session.output_audio.delta", "LAE=");
-    assert.deepEqual(audio, [100,100,100,100,200,200,300,300]);
+    // The streaming filter delays the second sample while retaining the first.
+    assert.deepEqual(audio, Array(8).fill(100));
     socket.receive("session.output_transcript.delta", " there!");
     assert.equal(await result, "Hi there!");
     assert.equal(socket.sent.at(-1).type, "session.close");

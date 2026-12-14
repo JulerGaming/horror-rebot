@@ -2,21 +2,12 @@ const WebSocket = require("ws");
 const { createHash } = require("node:crypto");
 const { discordAudio, discordPlayback } = require("./live-voice");
 
-// Average a pair of stereo frames into one 24 kHz mono PCM16 sample.
-function downsample(pcm) {
-    const mono = Buffer.allocUnsafe(Math.floor(pcm.length / 8) * 2);
-    for (let i = 0; i < mono.length; i += 2) {
-        const j = i * 4;
-        mono.writeInt16LE((pcm.readInt16LE(j) + pcm.readInt16LE(j + 2)
-            + pcm.readInt16LE(j + 4) + pcm.readInt16LE(j + 6)) >> 2, i);
-    }
-    return mono;
-}
+const { LIVE_RATE, FRAME_BYTES, microphoneAudio } = require("./live-pcm");
 
 // Consume the same 40 ms from each speaker, preserving overlapping speech.
 function mixFrame(pending) {
     const sums = new Int32Array(960);
-    const frame = Buffer.alloc(1920);
+    const frame = Buffer.alloc(FRAME_BYTES);
     for (const [id, bytes] of pending) {
         const length = Math.min(bytes.length, frame.length);
         for (let i = 0; i < length; i += 2) sums[i / 2] += bytes.readInt16LE(i);
@@ -43,6 +34,7 @@ function startCall({ userId, everyone = false, connection, onReady, onEnd, Socke
     const convert = discordAudio();
     const send = event => socket.send(JSON.stringify(event));
     const pending = new Map();
+    const microphones = new Map();
     let ready = false, closed = false, clock, shutdown;
     let lastSpeech = Date.now();
     const startup = setTimeout(() => close("startup timeout"), 12000);
@@ -52,6 +44,7 @@ function startCall({ userId, everyone = false, connection, onReady, onEnd, Socke
         clearTimeout(startup);
         clearInterval(clock);
         pending.clear();
+        microphones.clear();
         controller.abort();
         if (ready && socket.readyState === WebSocket.OPEN) {
             send({ type: "session.close" });
@@ -61,12 +54,13 @@ function startCall({ userId, everyone = false, connection, onReady, onEnd, Socke
     }
     function push(id, pcm) {
         if (closed || !ready || (!everyone && id !== userId)) return;
-        const mono = downsample(pcm);
+        if (!microphones.has(id)) microphones.set(id, microphoneAudio());
+        const mono = microphones.get(id)(pcm);
         for (let i = 0; i < mono.length; i += 2) {
             if (Math.abs(mono.readInt16LE(i)) > 250) { lastSpeech = Date.now(); break; }
         }
         // Bound jitter to half a second so delayed packets cannot build a long backlog.
-        pending.set(id, Buffer.concat([pending.get(id) || Buffer.alloc(0), mono]).subarray(-24000));
+        pending.set(id, Buffer.concat([pending.get(id) || Buffer.alloc(0), mono]).subarray(-LIVE_RATE));
     }
     socket.on("open", () => send({
         type: "session.start",
@@ -74,7 +68,7 @@ function startCall({ userId, everyone = false, connection, onReady, onEnd, Socke
             model: "gpt-live-1.1",
             instructions: "You are Bismuth Assistant in a live Discord voice call. Talk naturally, match the caller's language and energy, and keep turns brief. Listen when interrupted. You cannot perform Discord actions." +
                 (everyone ? " Several people can speak. Give them room to finish and ask for clarification if voices overlap." : ""),
-            audio: { format: { type: "audio/pcm", rate: 44100 }, output: { voice: "cedar" } },
+            audio: { format: { type: "audio/pcm", rate: LIVE_RATE }, output: { voice: "cedar" } },
             delegation: { type: "responses", responses: { model: "gpt-6-astra" } },
         },
     }));
@@ -111,6 +105,6 @@ function startCall({ userId, everyone = false, connection, onReady, onEnd, Socke
         clearTimeout(shutdown);
         close("disconnected");
     });
-    return { userId, everyone, push, close, dropSpeaker: id => pending.delete(id) };
+    return { userId, everyone, push, close, dropSpeaker(id) { pending.delete(id); microphones.delete(id); } };
 }
-module.exports = { startCall, downsample };
+module.exports = { startCall };
