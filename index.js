@@ -1,6 +1,9 @@
 const express = require("express");
 const app = express();
 const { OpenAI: OpenAIClient } = require("openai");
+const {
+    readPreference, savePreference, handleReasoningEffort, readReasoningEffort, reasoningForModel,
+} = require("./model-preferences");
 
 // Discover available model IDs on demand, at most once a minute per API key.
 // The catalog has no capability metadata: restrict discovery to full-size GPT
@@ -17,12 +20,6 @@ function modelVersion(id, family) {
 function compareModelVersions(a, b) {
     return a[0] - b[0] || a[1] - b[1];
 }
-// User choices are private runtime data, outside the git checkout.
-const modelPrefsDir = require('node:path').join(require('node:os').homedir(), '.bismuth-models');
-function preferencePath(id, family) {
-    if (!/^\d+$/.test(id) || !['chat', 'image'].includes(family)) throw new Error('Invalid preference key');
-    return require('node:path').join(modelPrefsDir, `${id}-${family}.txt`);
-}
 function selectableModel(id, family) {
     return typeof id === 'string' && id.length <= 100 && (family === 'image'
         ? /^gpt-image-\d+(?:\.\d+)?(?:-[a-z]+)?$/.test(id)
@@ -30,12 +27,8 @@ function selectableModel(id, family) {
         (/^gpt-(?:[5-9]|[1-9]\d+)(?:\.|-)/.test(id) && !!modelVersion(id, 'chat')));
 }
 function readModelChoice(id, family) {
-    try {
-        const value = require('node:fs').readFileSync(preferencePath(id, family), 'utf8');
-        if (selectableModel(value, family)) return value;
-    } catch (err) {
-        if (err.code !== 'ENOENT') console.warn('Unable to read model preference');
-    }
+    const value = readPreference(id, family);
+    if (selectableModel(value, family)) return value;
 }
 async function handleModelChoice(interaction) {
     const auto = interaction.isAutocomplete();
@@ -43,10 +36,8 @@ async function handleModelChoice(interaction) {
     try {
         if (!auto) await interaction.deferReply({ flags: ['Ephemeral'] });
         const value = (auto ? interaction.options.getFocused() : interaction.options.getString('model', true)).trim().toLowerCase();
-        const file = preferencePath(interaction.user.id, family);
-        const disk = require('node:fs');
         if (!auto && value === 'latest') {
-            disk.rmSync(file, { force: true });
+            savePreference(interaction.user.id, family, undefined);
             return await interaction.editReply(`Your ${family} model is back to automatic selection (latest).`);
         }
         const api = new OpenAIClient({ apiKey: process.env.OPENAI_API_KEY });
@@ -66,8 +57,7 @@ async function handleModelChoice(interaction) {
             return await interaction.respond(choices.map(id => ({ name: id === 'latest' ? 'latest (reset)' : id, value: id })));
         }
         if (!ids.includes(value)) return await interaction.editReply('That model is unavailable. Choose a suggested model or latest.');
-        disk.mkdirSync(modelPrefsDir, { recursive: true, mode: 0o700 });
-        disk.writeFileSync(file, value, { mode: 0o600 });
+        savePreference(interaction.user.id, family, value);
         await interaction.editReply(`Your ${family} model is now ${value}. Use latest to reset. Incompatible requests may use the default model.`);
     } catch (err) {
         console.warn('Model command failed:', err.code || err.name);
@@ -138,7 +128,7 @@ class OpenAI extends OpenAIClient {
         const wrap = (resource, method, family, endpoint) => {
             if (!resource || typeof resource[method] !== "function") return;
             const send = resource[method].bind(resource);
-            const original = (body, options) => {
+            const original = async (body, options) => {
                 if (endpoint !== 'responses' || !body?.model || !Array.isArray(body.input)) {
                     return send(body, options);
                 }
@@ -147,7 +137,21 @@ class OpenAI extends OpenAIClient {
                     role: 'system',
                     content: `The chat model ID requested for this user's current response is ${body.model}. If asked which model you are using, report this exact ID, not a previous model or a guessed version.`
                 };
-                return send({ ...body, input: [modelContext, ...body.input] }, options);
+                const request = { ...body, input: [modelContext, ...body.input] };
+                const reasoning = reasoningForModel(body.model, this.discordReasoningEffort);
+                if (!reasoning) return send(request, options);
+                try {
+                    return await send({ ...request, reasoning }, options);
+                } catch (error) {
+                    // Keep the chosen model. An unsupported personal setting must not
+                    // disqualify it for other users or repeat on every tool round.
+                    const param = error.param || error.error?.param;
+                    const code = error.code || error.error?.code;
+                    if (error.status !== 400 || !['reasoning.effort', 'reasoning'].includes(param) ||
+                        !['unsupported_value', 'unsupported_parameter', 'invalid_value'].includes(code)) throw error;
+                    this.discordReasoningEffort = undefined;
+                    return send(request, options);
+                }
             };
             resource[method] = async (body, requestOptions) => {
                 if (!body?.model) return original(body, requestOptions);
@@ -1546,6 +1550,7 @@ client.on("messageCreate", async message => {
         let remove;
         const call = require("./live-call").startCall({
             connection, userId: message.author.id, everyone,
+            reasoningEffort: readReasoningEffort(message.author.id),
             onReady() {
                 if (!everyone) return notify("Live call connected. Only your microphone streams to GPT-Live. Everyone in voice can hear my replies. Type `!hangup` to stop.");
                 const notice = "Group call connected. Everyone speaking in this voice channel streams to GPT-Live. The person who started the call can type `!hangup` to stop.";
@@ -2386,6 +2391,7 @@ async function runChatGptReply(message) {
     const openai = new OpenAI(content);
     if (!useLocalAi) {
         openai.discordModelChoice = readModelChoice(message.author.id, 'chat');
+        openai.discordReasoningEffort = readReasoningEffort(message.author.id);
     }
     if (useLocalAi) console.log("Using local AI");
 
@@ -4674,7 +4680,6 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                 "type": "text"
             }
         },
-        reasoning: {},
         max_output_tokens: 2048,
         store: true,
     };
@@ -4742,6 +4747,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
         try {
             const text = await liveReply(message.author.id, cleaned, message.voiceSignal, {
                 history: message.voiceHistory,
+                reasoningEffort: openai.discordReasoningEffort,
                 onAudio: playback?.write,
             });
             playback?.end();
@@ -4926,6 +4932,9 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
 
 
     if (!replyText) {
+        if (openai.discordReasoningEffort && response.incomplete_details?.reason === "max_output_tokens") {
+            return message.reply("I ran out of tokens before I could answer. Try a shorter request or a different setting with `/reasoning-effort`.");
+        }
         return message.reply("Sorry, I couldn't get a response.");
     }
     if (message.voiceHistory) {
@@ -5483,6 +5492,9 @@ const blockedChannels = [
 
 client.on("interactionCreate", async (interaction) => {
     try {
+        if (interaction.isChatInputCommand() && interaction.commandName === 'reasoning-effort') {
+            return await handleReasoningEffort(interaction);
+        }
         if ((interaction.isAutocomplete() || interaction.isChatInputCommand()) &&
             ['model', 'image-model'].includes(interaction.commandName)) {
             return handleModelChoice(interaction);

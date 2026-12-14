@@ -1,6 +1,6 @@
 const WebSocket = require("ws");
 const { createHash } = require("node:crypto");
-const { discordAudio, discordPlayback } = require("./live-voice");
+const { discordAudio, discordPlayback, liveDelegation } = require("./live-voice");
 
 const { LIVE_RATE, FRAME_BYTES, microphoneAudio } = require("./live-pcm");
 
@@ -21,7 +21,7 @@ function mixFrame(pending) {
     return frame;
 }
 
-function startCall({ userId, everyone = false, connection, onReady, onEnd, Socket = WebSocket, playback = discordPlayback }) {
+function startCall({ userId, everyone = false, reasoningEffort, connection, onReady, onEnd, Socket = WebSocket, playback = discordPlayback }) {
     const socket = new Socket("wss://api.openai.com/v1/live/sessions", {
         headers: {
             Authorization: "Bearer " + process.env.OPENAI_API_KEY,
@@ -69,7 +69,7 @@ function startCall({ userId, everyone = false, connection, onReady, onEnd, Socke
             instructions: "You are Bismuth Assistant in a live Discord voice call. Talk naturally, match the caller's language and energy, and keep turns brief. Listen when interrupted. You cannot perform Discord actions." +
                 (everyone ? " Several people can speak. Give them room to finish and ask for clarification if voices overlap." : ""),
             audio: { format: { type: "audio/pcm", rate: LIVE_RATE }, output: { voice: "cedar" } },
-            delegation: { type: "responses", responses: { model: "gpt-6-astra" } },
+            delegation: liveDelegation(everyone ? undefined : reasoningEffort),
         },
     }));
     socket.on("message", data => {

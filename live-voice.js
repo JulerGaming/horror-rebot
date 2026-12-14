@@ -2,8 +2,14 @@ const WebSocket = require("ws");
 const { createHash } = require("node:crypto");
 
 const { LIVE_RATE, FRAME_BYTES, discordAudio } = require("./live-pcm");
+const { reasoningForModel } = require("./model-preferences");
 
-function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, timeout = 45000, history = [], onAudio } = {}) {
+function liveDelegation(effort) {
+    const model = "gpt-6-astra";
+    return { type: "responses", responses: { model, reasoning: reasoningForModel(model, effort) } };
+}
+
+function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, timeout = 45000, history = [], onAudio, reasoningEffort } = {}) {
     return new Promise((resolve, reject) => {
         signal?.throwIfAborted();
         const socket = new Socket("wss://api.openai.com/v1/live/sessions", {
@@ -44,7 +50,7 @@ function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, time
                 model: "gpt-live-1.1",
                 instructions: "You are Bismuth Assistant in Discord. Speak naturally with lively intonation and playful humor when appropriate. Match the caller's energy and language. Keep answers short. Do not claim to have performed Discord actions.",
                 audio: { format: { type: "audio/pcm", rate: LIVE_RATE }, output: { voice: "cedar" } },
-                delegation: { type: "responses", responses: { model: "gpt-6-astra" } },
+                delegation: liveDelegation(reasoningEffort),
             },
         }));
         socket.on("error", finish);
@@ -133,4 +139,4 @@ function discordPlayback(connection, signal, voice = require("@discordjs/voice")
     return { write, stop, end: () => stream?.end(), get spoken() { return spoken && !failed; } };
 }
 
-module.exports = { liveReply, discordPlayback, discordAudio };
+module.exports = { liveReply, discordPlayback, discordAudio, liveDelegation };

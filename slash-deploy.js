@@ -1,4 +1,5 @@
 const { REST, Routes, SlashCommandBuilder, PermissionFlagsBits } = require("discord.js");
+const { effortChoices } = require("./model-preferences");
 // Info needed for slash commands (so we don't have to use "!" before commands)
 // Read environment variables from .env file
 require("dotenv").config();
@@ -30,6 +31,17 @@ const slashRegister = async () => {
           .setName("image-model")
           .setDescription("change your AI image model")
           .addStringOption(option => option.setName("model").setDescription("the model to change to").setRequired(true).setAutocomplete(true))
+          .setIntegrationTypes(0, 1)
+          .setContexts(0, 1, 2),
+
+        new SlashCommandBuilder()
+          .setName("reasoning-effort")
+          .setDescription("Set how much reasoning the AI uses when replying to you")
+          .addStringOption(option => option
+            .setName("effort")
+            .setDescription("Choose a level or Default to use the model’s own setting")
+            .setRequired(true)
+            .addChoices(...effortChoices))
           .setIntegrationTypes(0, 1)
           .setContexts(0, 1, 2),
 

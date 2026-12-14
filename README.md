@@ -33,6 +33,16 @@ FISH_REFERENCE_ID=your-fish-audio-reference-id
 ```
 ## Usage
 
+### Reasoning effort
+
+Use `/reasoning-effort effort:High` to give the AI more time to think, or pick
+**Low** for faster replies. Choose **Default** to clear your preference and use
+the model’s own setting. This leaves your chat and image model choices unchanged.
+
+Your choice follows you across servers and DMs, including individual voice
+requests and new caller-only calls. Group calls and models that don’t support
+your chosen level use the model’s default.
+
 ### Screenshot galleries
 
 Browser previews remain visible in Discord while the bot is Working. Once it has

@@ -42,7 +42,7 @@ for (const everyone of [false, true]) test(everyone ? "group call mixes simultan
         close() { this.readyState = 3; this.emit("close"); }
     }
     const call = startCall({
-        Socket, everyone, userId: "caller", onReady() {}, onEnd() { ended++; },
+        Socket, everyone, reasoningEffort: "high", userId: "caller", onReady() {}, onEnd() { ended++; },
         playback(_, signal) {
             signal.addEventListener("abort", () => { aborted = true; });
             return { write: pcm => outputs.push(pcm) };
@@ -51,7 +51,9 @@ for (const everyone of [false, true]) test(everyone ? "group call mixes simultan
     try {
         const startup = once(socket, "sent");
         socket.emit("open");
-        assert.equal((await startup)[0].session.audio.format.rate, 24000);
+        const { session } = (await startup)[0];
+        assert.equal(session.audio.format.rate, 24000);
+        assert.deepEqual(session.delegation.responses.reasoning, everyone ? undefined : { effort: "high" });
         socket.receive("session.started");
         call.push("other", Buffer.alloc(7680, 3));
         assert.deepEqual(Buffer.from((await once(socket, "sent"))[0].audio, "base64"), Buffer.alloc(1920, everyone ? 3 : 0));

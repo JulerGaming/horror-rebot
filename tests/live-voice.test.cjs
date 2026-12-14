@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const { liveReply } = require("../live-voice");
 
-function start(timeout = 500, onAudio) {
+function start(timeout = 500, onAudio, reasoningEffort) {
     let socket;
     class Socket extends EventEmitter {
         constructor() {
@@ -18,7 +18,7 @@ function start(timeout = 500, onAudio) {
         terminate() { this.close(); }
     }
     const control = new AbortController();
-    const result = liveReply("123", "hello", control.signal, { Socket, gap: 5, timeout, onAudio });
+    const result = liveReply("123", "hello", control.signal, { Socket, gap: 5, timeout, onAudio, reasoningEffort });
     socket.emit("open");
     assert.deepEqual(socket.sent.map(e => e.type), ["session.start"]);
     assert.equal(socket.sent[0].session.audio.format.rate, 24000);
@@ -26,6 +26,17 @@ function start(timeout = 500, onAudio) {
     assert.equal(socket.sent[1].type, "session.thinking.append");
     return { socket, result, control };
 }
+
+test("voice forwards supported effort to the reasoning model and otherwise uses its default", async () => {
+    for (const effort of ["low", "none", undefined]) {
+        const { socket, result } = start(500, undefined, effort);
+        const backend = socket.sent[0].session.delegation.responses;
+        assert.deepEqual(backend.reasoning, effort === "low" ? { effort } : undefined);
+        socket.receive("session.output_transcript.delta", "Hi");
+        assert.equal(await result, "Hi");
+        socket.receive("session.closed");
+    }
+});
 
 test("streams stereo PCM before transcript completion, interpolating across chunks", async () => {
     const audio = [];
