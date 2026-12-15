@@ -92,7 +92,7 @@ function createSkillStore(root = path.join(__dirname, 'skills')) {
         const engine = await getQuickJS();
         async function execute(method, input) {
             const serialized = JSON.stringify(input === undefined ? null : input);
-            if (serialized.length > MAX_FILE) throw new Error('Skill input exceeds 64 KiB');
+            if (Buffer.byteLength(serialized) > MAX_FILE) throw new Error('Skill input exceeds 64 KiB');
             const runtime = engine.newRuntime();
             runtime.setMemoryLimit(16 * 1024 * 1024);
             runtime.setMaxStackSize(256 * 1024);
@@ -148,7 +148,11 @@ function createSkillStore(root = path.join(__dirname, 'skills')) {
                     result.error.dispose();
                     throw new Error(error?.message || 'Skill execution failed');
                 }
-                try { return JSON.parse(context.getString(result.value)); }
+                try {
+                    const output = context.getString(result.value);
+                    if (Buffer.byteLength(output) > MAX_FILE) throw new Error('Skill output exceeds 64 KiB');
+                    return JSON.parse(output);
+                }
                 finally { result.value.dispose(); }
             } finally { context.dispose(); runtime.dispose(); }
         }
