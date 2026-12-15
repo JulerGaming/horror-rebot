@@ -36,10 +36,10 @@ const slashRegister = async () => {
 
         new SlashCommandBuilder()
           .setName("reasoning-effort")
-          .setDescription("Set how much reasoning the AI uses when replying to you")
+          .setDescription("set how much reasoning the ai uses when replying to you")
           .addStringOption(option => option
             .setName("effort")
-            .setDescription("Choose a level or Default to use the model’s own setting")
+            .setDescription("choose a level or default to use the model's own setting")
             .setRequired(true)
             .addChoices(...effortChoices))
           .setIntegrationTypes(0, 1)
