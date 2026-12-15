@@ -33,6 +33,21 @@ FISH_REFERENCE_ID=your-fish-audio-reference-id
 ```
 ## Usage
 
+### Live voice tools
+
+Wake-word voice replies and individual `!call` sessions use the chat system prompt
+and the same tools as text chat, including custom skills. GPT-Live delegates tools
+to its Responses backend; the bot runs the existing handlers with the caller's
+Discord identity and permission checks. Image results reach the backend as images,
+and call attachments are posted in the text channel where the call started.
+
+`!call everyone` uses the same base prompt with public-information tools only.
+Mixed audio cannot authenticate individual speakers, so private skills, sandbox
+files, browser sessions and privileged actions require an individual call or text.
+Tool calls run sequentially, duplicate call IDs are ignored, and hanging up prevents
+queued calls from running. An already-started action may finish; voice failures
+after tool execution are not automatically retried through text chat.
+
 ### Custom skills
 
 Ask the bot to create, list, read, edit, load or use a skill. Skills persist under

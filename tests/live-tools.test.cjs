@@ -58,3 +58,50 @@ test('image tool results stay structured while ordinary arrays remain JSON', () 
     assert.equal(toolOutput('list_skills', {}, [1, 2]), '[1,2]');
     assert.equal(toolOutput('test', {}, undefined), '');
 });
+
+test('the real chat setup supplies the live prompt, owner-bound tools and group restrictions', async () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const vm = require('node:vm');
+    const source = fs.readFileSync(path.join(__dirname, '../index.js'), 'utf8');
+    const fn = source.slice(source.indexOf('async function runChatGptReply('), source.indexOf('client.on("guildMemberUpdate"'));
+    const memory = new Map([['channel:channel', [{ role: 'user', content: 'Existing history' }]]]);
+    const sandbox = {
+        process: { env: {} },
+        console: { log() {}, warn() {} },
+        configl: { chatgptintegration: { enabled: true, prompt: 'Shared configured prompt' } },
+        BOT_DISPLAY_NAME: 'Bismuth', client: { user: { id: 'bot' } },
+        chatMemory: memory, OpenAI: class {},
+        readModelChoice() {}, readReasoningEffort() {},
+        skillTools: [{ type: 'function', name: 'list_skills' }],
+        skillHandlers: owner => ({ list_skills: () => [{ owner }] }),
+        package: { name: 'test-bot' },
+        require: name => { assert.equal(name, './live-tools'); return { toolOutput }; },
+    };
+    const run = vm.runInNewContext(fn + '\nrunChatGptReply;', sandbox);
+    const controller = new AbortController();
+    function message() {
+        return {
+            author: { id: '123', bot: false }, content: 'Live voice call', channelId: 'channel',
+            guild: { members: { fetch: async () => ({}) } }, channel: { id: 'channel' },
+            mentions: { has: () => false }, attachments: new Map(), toJSON: () => ({}),
+            voiceSignal: controller.signal,
+            reply: async () => ({ edit: async () => {} }),
+        };
+    }
+    const individual = await run(message(), { prepareLiveTools: true });
+    assert.ok(individual.instructions.startsWith('Shared configured prompt'));
+    assert.ok(individual.instructions.includes('Custom skills'));
+    assert.ok(individual.tools.some(tool => tool.name === 'generateImage'));
+    assert.deepEqual(JSON.parse(await individual.executeTool('list_skills', {})), [{ owner: '123' }]);
+    const group = await run(message(), { prepareLiveTools: true, groupCall: true });
+    assert.equal(group.instructions, individual.instructions);
+    assert.ok(!group.tools.some(tool => tool.name === 'list_skills'));
+    assert.ok(!group.tools.some(tool => tool.name === 'ban_member'));
+    await assert.rejects(group.executeTool('ban_member', {}), /unavailable/);
+    assert.deepEqual(JSON.parse(await group.executeTool('package', {})), { name: 'test-bot' });
+    assert.deepEqual(memory.get('channel:channel'), [{ role: 'user', content: 'Existing history' }]);
+    controller.abort();
+    await assert.rejects(individual.executeTool('package', {}), /abort/i);
+    await individual.close(); await group.close();
+});
