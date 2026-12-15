@@ -4094,6 +4094,8 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                 for (const { bytes, name, type } of bufferFiles) {
                     images.push(await toFile(bytes, name, { type }));
                 }
+
+                /** @type {OpenAIClient.ImageEditParams} */
                 const options = {
                     model: useLocalAi ? "qwen-image-2.1" : "gpt-image-2.6-sunburst",
                     prompt,
@@ -4129,7 +4131,14 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                     name: `Bismuth_Assistant_Image_${randomUUID()}.png`
                 });
 
-                return "Image successfully attached";
+                return [
+                    { type: 'input_text', text: 'Generated image attached to the pending reply.' },
+                    {
+                        type: 'input_image',
+                        image_url: `data:image/png;base64,${buffer.toString('base64')}`,
+                        detail: 'auto'
+                    }
+                ];
             } catch (err) {
                 // Failed generations do not consume a slot. Don't refund a newer day's quota.
                 if (quotaFile) {
@@ -4656,7 +4665,8 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                 properties: {
                     prompt: { type: "string", description: "A prompt to tell the Image AI" },
                     referenceUrls: { type: "array", items: { type: "string" }, description: "Image URLs to use as references. Use [] when none." },
-                    referenceImageBufs: { type: "array", items: { type: "string" }, description: "Screenshot IDs returned by view_webpage screenshot in this reply, or Base64 PNG/JPEG/WebP images (raw or data URLs). Prefer screenshot IDs. Use [] when none. These follow referenceUrls in order." }
+                    referenceImageBufs: { type: "array", items: { type: "string" }, description: "Screenshot IDs returned by view_webpage screenshot in this reply, or Base64 PNG/JPEG/WebP images (raw or data URLs). Prefer screenshot IDs. Use [] when none. These follow referenceUrls in order." },
+                    width: { type: "object", properties: { x: { type: "number"}, y: { type: "number" } } }
                 },
                 required: ["prompt", "referenceUrls", "referenceImageBufs"],
                 additionalProperties: false,
@@ -4828,7 +4838,8 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                     try {
                         output = await handler(args, { message });
                         try {
-                            const logOutput = item.name === 'view_webpage' && Array.isArray(output) ? '[browser screenshot]' : output;
+                            const logOutput = ['view_webpage', 'generateImage'].includes(item.name) && Array.isArray(output)
+                                ? '[image content omitted]' : output;
                             console.log(`[ServerFunction][RESULT] ${item.name} completed by ${caller} in ${Date.now() - start}ms result:`, logOutput);
                         } catch (e) {
                             console.log(`[ServerFunction][RESULT] ${item.name} completed by ${caller} in ${Date.now() - start}ms (unserializable result)`);
@@ -4843,8 +4854,11 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                 let toolOutput = output;
                 if (toolOutput === undefined) { toolOutput = ""; }
                 // Preserve image content blocks so the model sees pixels instead of base64 text.
-                const browserImage = item.name === 'view_webpage' && args.action === 'screenshot' && Array.isArray(output);
-                if (!browserImage && typeof toolOutput !== "string") {
+                const imageOutput = Array.isArray(output) && (
+                    (item.name === 'view_webpage' && args.action === 'screenshot') ||
+                    item.name === 'generateImage'
+                );
+                if (!imageOutput && typeof toolOutput !== "string") {
                     try {
                         toolOutput = JSON.stringify(toolOutput);
                     } catch {
