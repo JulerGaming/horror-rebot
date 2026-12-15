@@ -67,6 +67,8 @@ test('timeouts, thrown errors, invalid results and promises do not break later r
         ['while (true) {}', /interrupted/],
         ['throw new Error("broken")', /broken/],
         ['return "x".repeat(65537)', /output exceeds/],
+        ['return "é".repeat(40000)', /output exceeds/],
+        ['return new Array(10000000).fill(1)', /memory/],
         ['return Promise.resolve(1)', /synchronously/],
         ['const x = {}; x.self = x; return x', /circular/],
     ]) {
@@ -74,6 +76,7 @@ test('timeouts, thrown errors, invalid results and promises do not break later r
         await assert.rejects(store.use('123', 'limits', 'run', null), pattern);
     }
     store.edit('123', 'limits', 'main.js', 'skill.exports.run = () => 42;');
+    await assert.rejects(store.use('123', 'limits', 'run', 'é'.repeat(40000)), /input exceeds/);
     assert.equal((await store.use('123', 'limits', 'run', null)).result, 42);
 });
 
