@@ -38,10 +38,15 @@ function startCall({ userId, everyone = false, reasoningEffort, connection, onRe
     const pending = new Map();
     const microphones = new Map();
     let ready = false, closed = false, clock, shutdown;
-    let toolBusy = false;
+    let toolBusy = false, toolDeadline;
     const toolBridge = createLiveTools({ send, executeTool,
         isClosed: () => closed || controller.signal.aborted,
-        onBusy(value) { toolBusy = value; lastSpeech = Date.now(); },
+        onBusy(value) {
+            if (value && !toolBusy) toolDeadline = setTimeout(() => close('tool deadline exceeded'), 300000);
+            if (!value) clearTimeout(toolDeadline);
+            toolBusy = value;
+            lastSpeech = Date.now();
+        },
         onError: error => close(error.message),
     });
     let lastSpeech = Date.now();
@@ -51,6 +56,7 @@ function startCall({ userId, everyone = false, reasoningEffort, connection, onRe
         closed = true;
         clearTimeout(startup);
         clearInterval(clock);
+        clearTimeout(toolDeadline);
         pending.clear();
         microphones.clear();
         controller.abort();

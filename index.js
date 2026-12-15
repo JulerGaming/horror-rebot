@@ -4685,7 +4685,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                     prompt: { type: "string", description: "A prompt to tell the Image AI" },
                     referenceUrls: { type: "array", items: { type: "string" }, description: "Image URLs to use as references. Use [] when none." },
                     referenceImageBufs: { type: "array", items: { type: "string" }, description: "Screenshot IDs returned by view_webpage screenshot in this reply, or Base64 PNG/JPEG/WebP images (raw or data URLs). Prefer screenshot IDs. Use [] when none. These follow referenceUrls in order." },
-                    width: { type: "object", properties: { x: { type: "integer" }, y: { type: "integer" } } }
+                    width: { type: "object", properties: { x: { type: "integer" }, y: { type: "integer" } }, additionalProperties: false }
                 },
                 required: ["prompt", "referenceUrls", "referenceImageBufs", "width"],
                 additionalProperties: false,

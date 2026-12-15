@@ -3,10 +3,12 @@ function createLiveTools({ send, executeTool, onBusy = () => {}, onError, isClos
     const responses = new Map();
     const delegations = new Map();
     const seen = new Set();
+    const active = new Set();
     let queue = Promise.resolve();
     let calls = 0;
     function handle(envelope) {
         if (envelope.type === 'session.delegation.created' && envelope.delegation?.target === 'responses') {
+            active.add(envelope.delegation.id);
             onBusy(true);
             return;
         }
@@ -14,6 +16,7 @@ function createLiveTools({ send, executeTool, onBusy = () => {}, onError, isClos
         const event = envelope.event;
         if (!event) return;
         if (event.type === 'response.created') {
+            active.add(envelope.delegation_id);
             const id = event.response.id;
             responses.set(id, []);
             delegations.set(envelope.delegation_id, id);
@@ -32,7 +35,11 @@ function createLiveTools({ send, executeTool, onBusy = () => {}, onError, isClos
             const pending = responses.get(id);
             if (!pending) return;
             responses.delete(id);
-            if (!pending.length) { onBusy(false); return; }
+            if (!pending.length) {
+                active.delete(envelope.delegation_id);
+                onBusy(active.size > 0);
+                return;
+            }
             queue = queue.then(async () => {
                 for (const item of pending) {
                     if (isClosed()) return;

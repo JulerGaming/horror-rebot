@@ -33,8 +33,7 @@ function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, time
             onBusy(value) {
                 busy = value;
                 clearTimeout(quiet);
-                // Wait for fresh spoken text after the backend finishes, rather
-                // than completing from an earlier "I'll check" acknowledgment.
+                if (!busy && transcript.trim()) quiet = setTimeout(() => finish(), gap);
             },
         });
         const abort = () => finish(new Error("Voice session stopped"));
