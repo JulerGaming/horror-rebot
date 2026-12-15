@@ -4671,7 +4671,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                     referenceImageBufs: { type: "array", items: { type: "string" }, description: "Screenshot IDs returned by view_webpage screenshot in this reply, or Base64 PNG/JPEG/WebP images (raw or data URLs). Prefer screenshot IDs. Use [] when none. These follow referenceUrls in order." },
                     width: { type: "object", properties: { x: { type: "number" }, y: { type: "number" } } }
                 },
-                required: ["prompt", "referenceUrls", "referenceImageBufs"],
+                required: ["prompt", "referenceUrls", "referenceImageBufs", "width"],
                 additionalProperties: false,
             },
         }
