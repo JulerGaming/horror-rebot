@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const { liveReply } = require("../live-voice");
 
-function start(timeout = 500, onAudio, reasoningEffort) {
+function start(timeout = 500, onAudio, reasoningEffort, options = {}) {
     let socket;
     class Socket extends EventEmitter {
         constructor() {
@@ -18,7 +18,7 @@ function start(timeout = 500, onAudio, reasoningEffort) {
         terminate() { this.close(); }
     }
     const control = new AbortController();
-    const result = liveReply("123", "hello", control.signal, { Socket, gap: 5, timeout, onAudio, reasoningEffort });
+    const result = liveReply("123", "hello", control.signal, { Socket, gap: 5, timeout, onAudio, reasoningEffort, ...options });
     socket.emit("open");
     assert.deepEqual(socket.sent.map(e => e.type), ["session.start"]);
     assert.equal(socket.sent[0].session.audio.format.rate, 24000);
@@ -84,4 +84,42 @@ test("missing transcript times out", async () => {
     const { socket, result } = start(10);
     await assert.rejects(result, /no transcript/);
     socket.receive("session.closed");
+});
+
+test('live voice shares instructions and tools and waits for delegated work before finishing', async () => {
+    const tools = [{ type: 'function', name: 'lookup', parameters: { type: 'object', properties: {} } }];
+    let release, called = 0;
+    const { socket, result } = start(1000, undefined, 'high', {
+        instructions: 'Shared chat prompt', tools,
+        executeTool: async (name, args) => {
+            called++;
+            assert.equal(name, 'lookup');
+            assert.deepEqual(args, { id: 7 });
+            await new Promise(resolve => { release = resolve; });
+            return 'Found it';
+        },
+    });
+    const session = socket.sent[0].session;
+    assert.ok(session.instructions.startsWith('Shared chat prompt'));
+    assert.equal(session.delegation.responses.instructions, 'Shared chat prompt');
+    assert.deepEqual(session.delegation.responses.tools, tools);
+    const event = data => socket.emit('message', JSON.stringify({ type: 'response.event', delegation_id: 'd1', event: data }));
+    event({ type: 'response.created', response: { id: 'r1' } });
+    socket.receive('session.output_transcript.delta', 'Checking. ');
+    const call = { type: 'response.output_item.done', item: { type: 'function_call', call_id: 'c1', name: 'lookup', arguments: '{"id":7}' } };
+    event(call);
+    event(call);
+    event({ type: 'response.completed', response: { id: 'r1', output: [] } });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(called, 1);
+    assert.ok(!socket.sent.some(e => e.type === 'session.close'));
+    release();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(socket.sent.filter(e => e.type === 'response.item.create'), [{ type: 'response.item.create', item: { type: 'function_call_output', call_id: 'c1', output: 'Found it' } }]);
+    assert.equal(socket.sent.at(-1).type, 'response.create');
+    event({ type: 'response.created', response: { id: 'r2' } });
+    event({ type: 'response.completed', response: { id: 'r2', output: [] } });
+    socket.receive('session.output_transcript.delta', 'Found it.');
+    assert.equal(await result, 'Checking. Found it.');
+    socket.receive('session.closed');
 });
