@@ -4144,12 +4144,6 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                 }
                 throw err;
             }
-        },
-        create_custom_skill: async (args) => {
-
-        },
-        load_custom_skill: async (args) => {
-
         }
     };
 
