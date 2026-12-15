@@ -1540,6 +1540,7 @@ client.on("messageCreate", async message => {
     if (current) return notify("A call is already active in this server.");
     let connection = getVoiceConnection(guildId);
     if (connection && connection.joinConfig.channelId !== channel.id) return notify("I'm in another voice channel.");
+    let liveContext;
     try {
         if (!connection) connection = joinVoiceChannel({
             guildId, channelId: channel.id, adapterCreator: message.guild.voiceAdapterCreator, selfDeaf: false,
@@ -1548,9 +1549,23 @@ client.on("messageCreate", async message => {
         await entersState(connection, VoiceConnectionStatus.Ready, 15000);
         if (liveCalls.has(guildId) || connection.joinConfig.channelId !== channel.id) return;
         if (message.member.voice.channelId !== channel.id) return destroyVoiceConnectionIfNotSpeaking(guildId);
+        const callController = new AbortController();
+        const toolMessage = makeSyntheticMessage(message.member, channel, message.channel, 'Live voice call');
+        toolMessage.voiceSignal = callController.signal;
+        liveContext = await runChatGptReply(toolMessage, { prepareLiveTools: true, groupCall: everyone });
+        if (!liveContext?.executeTool) throw new Error('Live tools could not be initialized');
+        if (liveCalls.has(guildId) || message.member.voice.channelId !== channel.id) {
+            await liveContext.close();
+            return;
+        }
         let remove;
         const call = require("./live-call").startCall({
             connection, userId: message.author.id, everyone,
+            controller: callController,
+            instructions: liveContext.instructions,
+            tools: liveContext.tools,
+            executeTool: liveContext.executeTool,
+            cleanupTools: liveContext.close,
             reasoningEffort: readReasoningEffort(message.author.id),
             onReady() {
                 if (!everyone) return notify("Live call connected. Only your microphone streams to GPT-Live. Everyone in voice can hear my replies. Type `!hangup` to stop.");
@@ -1571,6 +1586,7 @@ client.on("messageCreate", async message => {
         remove = addVoiceConsumer(connection, channel, () => { });
         stopVoiceAssistant(guildId);
     } catch (error) {
+        await liveContext?.close();
         console.warn("[VoiceChat] Call setup failed:", error.message);
         if (!liveCalls.has(guildId)) destroyVoiceConnectionIfNotSpeaking(guildId);
         await notify("Couldn't connect the voice call. Check my Connect and Speak permissions.");

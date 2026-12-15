@@ -1,6 +1,7 @@
 const WebSocket = require("ws");
 const { createHash } = require("node:crypto");
 const { discordAudio, discordPlayback, liveDelegation } = require("./live-voice");
+const { createLiveTools } = require('./live-tools');
 
 const { LIVE_RATE, FRAME_BYTES, microphoneAudio } = require("./live-pcm");
 
@@ -21,7 +22,9 @@ function mixFrame(pending) {
     return frame;
 }
 
-function startCall({ userId, everyone = false, reasoningEffort, connection, onReady, onEnd, Socket = WebSocket, playback = discordPlayback }) {
+function startCall({ userId, everyone = false, reasoningEffort, connection, onReady, onEnd, Socket = WebSocket, playback = discordPlayback,
+    instructions = 'You are Bismuth Assistant in a live Discord voice call.', tools = [], executeTool,
+    controller = new AbortController(), cleanupTools = async () => {} }) {
     const socket = new Socket("wss://api.openai.com/v1/live/sessions", {
         headers: {
             Authorization: "Bearer " + process.env.OPENAI_API_KEY,
@@ -29,13 +32,18 @@ function startCall({ userId, everyone = false, reasoningEffort, connection, onRe
         },
         handshakeTimeout: 8000,
     });
-    const controller = new AbortController();
     const output = playback(connection, controller.signal);
     const convert = discordAudio();
     const send = event => socket.send(JSON.stringify(event));
     const pending = new Map();
     const microphones = new Map();
     let ready = false, closed = false, clock, shutdown;
+    let toolBusy = false;
+    const toolBridge = createLiveTools({ send, executeTool,
+        isClosed: () => closed || controller.signal.aborted,
+        onBusy(value) { toolBusy = value; lastSpeech = Date.now(); },
+        onError: error => close(error.message),
+    });
     let lastSpeech = Date.now();
     const startup = setTimeout(() => close("startup timeout"), 12000);
     function close(reason = "ended") {
@@ -46,6 +54,7 @@ function startCall({ userId, everyone = false, reasoningEffort, connection, onRe
         pending.clear();
         microphones.clear();
         controller.abort();
+        toolBridge.idle().then(cleanupTools).catch(error => console.warn('[VoiceChat] Tool cleanup failed:', error.message));
         if (ready && socket.readyState === WebSocket.OPEN) {
             send({ type: "session.close" });
             shutdown = setTimeout(() => socket.terminate(), 5000);
@@ -66,10 +75,10 @@ function startCall({ userId, everyone = false, reasoningEffort, connection, onRe
         type: "session.start",
         session: {
             model: "gpt-live-1.1",
-            instructions: "You are Bismuth Assistant in a live Discord voice call. Talk naturally, match the caller's language and energy, and keep turns brief. Listen when interrupted. You cannot perform Discord actions." +
-                (everyone ? " Several people can speak. Give them room to finish and ask for clarification if voices overlap." : ""),
+            instructions: instructions + '\nTalk naturally, keep spoken turns brief, and listen when interrupted. Delegate requests needing tools to the Responses backend. Only report actions as complete after tool confirmation.' +
+                (everyone ? ' Several people can speak. Ask for clarification if voices overlap. Tools are limited to public information because mixed audio cannot authenticate a speaker. Ask for private or privileged requests through a direct call or text.' : ''),
             audio: { format: { type: "audio/pcm", rate: LIVE_RATE }, output: { voice: "cedar" } },
-            delegation: liveDelegation(everyone ? undefined : reasoningEffort),
+            delegation: liveDelegation(everyone ? undefined : reasoningEffort, { instructions, tools }),
         },
     }));
     socket.on("message", data => {
@@ -82,13 +91,14 @@ function startCall({ userId, everyone = false, reasoningEffort, connection, onRe
             }
             if (closed) return;
             if (event.type === "error") return close(event.error?.code || "API error");
+            toolBridge.handle(event);
             if (event.type === "session.started" && !ready) {
                 ready = true;
                 clearTimeout(startup);
                 lastSpeech = Date.now();
                 // Discord stops delivering Opus during silence. Preserve the Live audio clock.
                 clock = setInterval(() => {
-                    if (Date.now() - lastSpeech > 90000) return close("90 seconds of inactivity");
+                    if (!toolBusy && Date.now() - lastSpeech > 90000) return close("90 seconds of inactivity");
                     if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 96000) return close("connection stalled");
                     const frame = mixFrame(pending);
                     send({ type: "session.input_audio.append", audio: frame.toString("base64") });
