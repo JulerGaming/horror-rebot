@@ -1488,7 +1488,7 @@ function startVoiceAssistant(connection, voiceChannel, textChannel) {
             synthetic.voiceSignal = controller.signal;
             if (!conversations.has(member.id)) conversations.set(member.id, []);
             synthetic.voiceHistory = conversations.get(member.id);
-            pending = pending.catch(() => {}).then(() => {
+            pending = pending.catch(() => { }).then(() => {
                 if (!controller.signal.aborted) return runChatGptReply(synthetic);
             });
             await pending;
@@ -1527,7 +1527,7 @@ client.on("messageCreate", async message => {
     const everyone = command === "!call everyone";
     if (!everyone && !["!call", "!hangup"].includes(command)) return;
     const guildId = message.guild.id;
-    const notify = content => message.channel.send({ content, allowedMentions: { parse: [] } }).catch(() => {});
+    const notify = content => message.channel.send({ content, allowedMentions: { parse: [] } }).catch(() => { });
     const current = liveCalls.get(guildId);
     if (command === "!hangup") {
         if (current?.userId === message.author.id) current.close();
@@ -1556,19 +1556,19 @@ client.on("messageCreate", async message => {
                 if (!everyone) return notify("Live call connected. Only your microphone streams to GPT-Live. Everyone in voice can hear my replies. Type `!hangup` to stop.");
                 const notice = "Group call connected. Everyone speaking in this voice channel streams to GPT-Live. The person who started the call can type `!hangup` to stop.";
                 notify(notice);
-                if (channel.id !== message.channel.id) channel.send?.(notice).catch(() => {});
+                if (channel.id !== message.channel.id) channel.send?.(notice).catch(() => { });
             },
             onEnd(reason) {
                 liveCalls.delete(guildId);
                 remove?.();
                 notify("Voice call ended (" + reason + ").");
-                if (everyone && channel.id !== message.channel.id) channel.send?.("Group voice call ended.").catch(() => {});
+                if (everyone && channel.id !== message.channel.id) channel.send?.("Group voice call ended.").catch(() => { });
                 if (!activeVoiceModeration.has(guildId) && connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
             },
         });
         call.channelId = channel.id;
         liveCalls.set(guildId, call);
-        remove = addVoiceConsumer(connection, channel, () => {});
+        remove = addVoiceConsumer(connection, channel, () => { });
         stopVoiceAssistant(guildId);
     } catch (error) {
         console.warn("[VoiceChat] Call setup failed:", error.message);
@@ -4132,7 +4132,10 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                 });
 
                 return [
-                    { type: 'input_text', text: 'Generated image attached to the pending reply.' },
+                    {
+                        type: 'input_text',
+                        text: 'Generated image attached to the pending reply.'
+                    },
                     {
                         type: 'input_image',
                         image_url: `data:image/png;base64,${buffer.toString('base64')}`,
@@ -4666,7 +4669,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                     prompt: { type: "string", description: "A prompt to tell the Image AI" },
                     referenceUrls: { type: "array", items: { type: "string" }, description: "Image URLs to use as references. Use [] when none." },
                     referenceImageBufs: { type: "array", items: { type: "string" }, description: "Screenshot IDs returned by view_webpage screenshot in this reply, or Base64 PNG/JPEG/WebP images (raw or data URLs). Prefer screenshot IDs. Use [] when none. These follow referenceUrls in order." },
-                    width: { type: "object", properties: { x: { type: "number"}, y: { type: "number" } } }
+                    width: { type: "object", properties: { x: { type: "number" }, y: { type: "number" } } }
                 },
                 required: ["prompt", "referenceUrls", "referenceImageBufs"],
                 additionalProperties: false,
