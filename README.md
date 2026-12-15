@@ -33,6 +33,60 @@ FISH_REFERENCE_ID=your-fish-audio-reference-id
 ```
 ## Usage
 
+### Custom skills
+
+Ask the bot to create, list, read, edit, load or use a skill. Skills persist under
+`skills/{Discord user ID}/{skill ID}/` in the application root. The executing
+sender determines ownership; skill IDs come from folder names. These private
+runtime files are excluded from Git and the bot's source browsing tools.
+
+Instruction skills contain `instructions.md` with plain English guidance. Loading
+or using one returns the instructions for the AI to apply to the current task.
+Code skills require `main.js` and may include helper `.js` files in subfolders.
+For example, ask the bot to save these files as a code skill:
+
+```js
+// main.js
+const { double } = require('./lib/math');
+skill.exports = {
+    calculate(input) {
+        return { answer: double(input.number), owner: skill.owner, id: skill.id };
+    }
+};
+```
+
+```js
+// lib/math.js
+module.exports = { double: number => number * 2 };
+```
+
+All files receive the same `skill` global. Helpers can add functions directly to
+`skill.exports`; `module.exports` is available for relative CommonJS imports.
+`skill.id` and `skill.owner` are read-only metadata supplied by the app. No metadata
+file is needed. `loadCodeSkill(userId, skillId)` from `custom-skills.js` returns
+`{ id, owner, exports }`, with async host wrappers for exported functions:
+
+```js
+const { loadCodeSkill } = require('./custom-skills');
+const loaded = await loadCodeSkill('123456789', 'math');
+const answer = await loaded.exports.calculate({ number: 21 });
+```
+
+Code runs inside a QuickJS WebAssembly sandbox in the main Node process, rather
+than through native Node `require`. Only relative imports within that skill are
+available. Node packages, filesystem, network, environment variables, Discord
+objects and timers are not exposed. Skill functions must return synchronous,
+JSON-serializable results; promises are rejected. Each call initializes fresh
+state from the loaded source snapshot. Loading again (including `use_skill`)
+picks up saved edits. Loading evaluates `main.js` to discover its exports.
+
+Limits: 100 skills per user, 32 files per skill, 64 KiB per file/input/output,
+512 KiB total source, 16 MiB execution memory, and a 500 ms execution deadline.
+Execution is synchronous within Node during that bounded interval. Saved
+instructions and code results do not grant additional bot permissions.
+
+Run the skill tests with `node --test tests/custom-skills.test.cjs`.
+
 ### Reasoning effort
 
 Use `/reasoning-effort effort:High` to give the AI more time to think, or pick
