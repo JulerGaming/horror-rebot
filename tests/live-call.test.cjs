@@ -44,6 +44,11 @@ for (const everyone of [false, true]) test(everyone ? "group call mixes simultan
     const call = startCall({
         Socket, everyone, reasoningEffort: "high", userId: "caller", onReady() {}, onEnd() { ended++; },
         instructions: 'Shared chat instructions', tools: [{ type: 'function', name: 'package' }],
+        executeTool: async (name, args) => {
+            assert.equal(name, 'package');
+            assert.deepEqual(args, {});
+            return '{"name":"bot"}';
+        },
         playback(_, signal) {
             signal.addEventListener("abort", () => { aborted = true; });
             return { write: pcm => outputs.push(pcm) };
@@ -72,6 +77,12 @@ for (const everyone of [false, true]) test(everyone ? "group call mixes simultan
         assert.deepEqual(Buffer.from((await once(socket, "sent"))[0].audio, "base64"), Buffer.alloc(1920));
         socket.receive("session.output_audio.delta", "ZAA=");
         assert.equal(outputs[0].length, 8);
+        const delegated = event => socket.emit('message', JSON.stringify({ type: 'response.event', delegation_id: 'd1', event }));
+        delegated({ type: 'response.created', response: { id: 'r1' } });
+        delegated({ type: 'response.output_item.done', item: { type: 'function_call', call_id: 'c1', name: 'package', arguments: '{}' } });
+        const toolResult = once(socket, 'sent');
+        delegated({ type: 'response.completed', response: { id: 'r1', output: [] } });
+        assert.deepEqual((await toolResult)[0], { type: 'response.item.create', item: { type: 'function_call_output', call_id: 'c1', output: '{"name":"bot"}' } });
     } finally {
         call.close();
         socket.receive("session.closed");
