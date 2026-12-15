@@ -2265,7 +2265,7 @@ client.on("messageCreate", async (message) => {
  * 
  * ChatGPT mention reply
  */
-async function runChatGptReply(message) {
+async function runChatGptReply(message, { prepareLiveTools = false, groupCall = false } = {}) {
     let files = [];
     const urlRegex = /(https?:\/\/[^\s]+)/gi;
 
@@ -2283,7 +2283,7 @@ async function runChatGptReply(message) {
     if (message.author.bot) { return; }
     if (message.mentions.has("@everyone") || message.mentions.has("@here")) { return; }
 
-    message.channel.sendTyping();
+    if (!prepareLiveTools) message.channel.sendTyping();
 
     let cleaned = message.content
         .replace(`<@!${client.user.id}>`, `@${BOT_DISPLAY_NAME}`)
@@ -2374,7 +2374,7 @@ async function runChatGptReply(message) {
         }
     }
 
-    const history = chatMemory.get(memoryKey);
+    const history = prepareLiveTools ? [] : chatMemory.get(memoryKey);
 
     const useLocalAi = false;
     let content;
@@ -2501,7 +2501,7 @@ async function runChatGptReply(message) {
     }
 
     // Preserve the incoming message even if a restart interrupts the reply.
-    saveChatMemory();
+    if (!prepareLiveTools) saveChatMemory();
 
     // Approved edits are scoped to this reply; failed delivery never applies them.
     const approvedCodeEdits = [];
@@ -4669,7 +4669,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                     prompt: { type: "string", description: "A prompt to tell the Image AI" },
                     referenceUrls: { type: "array", items: { type: "string" }, description: "Image URLs to use as references. Use [] when none." },
                     referenceImageBufs: { type: "array", items: { type: "string" }, description: "Screenshot IDs returned by view_webpage screenshot in this reply, or Base64 PNG/JPEG/WebP images (raw or data URLs). Prefer screenshot IDs. Use [] when none. These follow referenceUrls in order." },
-                    width: { type: "object", properties: { x: { type: "number" }, y: { type: "number" } } }
+                    width: { type: "object", properties: { x: { type: "integer" }, y: { type: "integer" } } }
                 },
                 required: ["prompt", "referenceUrls", "referenceImageBufs", "width"],
                 additionalProperties: false,
@@ -4735,6 +4735,41 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
             if (screenshot) throw err;
         }
     };
+    const { toolOutput: formatToolOutput } = require('./live-tools');
+    // Mixed audio has no authenticated speaker ID. Never lend the call starter's
+    // private data or moderation privileges to unidentified group speakers.
+    const groupTools = new Set(['do_nothing', 'package', 'view_user_info', 'whois_domain_lookup',
+        'read_server_code_lines', 'list_server_files', 'search_server_code']);
+    const liveToolDefinitions = groupCall ? tools.filter(tool => groupTools.has(tool.name)) : tools;
+    let liveToolsExecuted = false;
+    const executeLiveTool = async (name, args) => {
+        message.voiceSignal?.throwIfAborted();
+        if (!liveToolDefinitions.some(tool => tool.name === name) || !Object.hasOwn(serverFunctionHandlers, name)) {
+            throw new Error('Unknown or unavailable live tool: ' + name);
+        }
+        liveToolsExecuted = true;
+        await updateWorkingMessage(false, name);
+        const output = await serverFunctionHandlers[name](args, { message });
+        message.voiceSignal?.throwIfAborted();
+        if (prepareLiveTools) {
+            // Calls have no final chat reply to carry attachments or approved edits.
+            if (files.length) {
+                const delivered = await message.reply({ files, allowedMentions: { parse: [] } });
+                if (!delivered) throw new Error('Could not deliver live tool attachments');
+                files = [];
+            }
+            const delivered = await message.reply({ content: `Live tool finished: ${name}`, allowedMentions: { parse: [] } });
+            if (!delivered) throw new Error('Could not deliver live tool status');
+            for (const applyEdit of approvedCodeEdits.splice(0)) await applyEdit();
+        }
+        return formatToolOutput(name, args, output);
+    };
+    if (prepareLiveTools) return {
+        instructions: systemMessage.content,
+        tools: liveToolDefinitions,
+        executeTool: executeLiveTool,
+        close: closeWebpageBrowser,
+    };
     const conversation = [systemMessage, ...history];
     // Include images for this turn and its tool follow-ups only. Keep history text-only.
     const imageInputs = [...message.attachments.values()]
@@ -4762,13 +4797,23 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                 history: message.voiceHistory,
                 reasoningEffort: openai.discordReasoningEffort,
                 onAudio: playback?.write,
+                instructions: systemMessage.content,
+                tools: baseRequest.tools,
+                executeTool: executeLiveTool,
+                timeout: 300000,
             });
             playback?.end();
             liveSpoken = Boolean(playback?.spoken);
             response = { output: [], output_text: text };
         } catch (error) {
             playback?.stop();
+            await closeWebpageBrowser();
             if (message.voiceSignal?.aborted) return;
+            if (liveToolsExecuted) {
+                console.warn('[VoiceChat] Live failed after tool execution:', error.message);
+                await message.reply('The live reply was interrupted after tool execution. Some actions may have completed; I have not retried them.');
+                return;
+            }
             if (playback?.spoken) {
                 console.warn("[VoiceChat] Live interrupted after speech:", error.message);
                 return;
