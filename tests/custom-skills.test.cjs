@@ -36,6 +36,40 @@ test('code loads multiple files, shared skill exports, metadata and fresh edits'
     await assert.rejects(store.use('123', 'math', 'toString', null), /Unknown skill export/);
 });
 
+test('renaming preserves helper files and ownership and updates code metadata', async t => {
+    const { store } = setup(t);
+    store.create('123', 'old', 'code', 'require("./lib/helper"); skill.exports.name = () => skill.id;');
+    store.edit('123', 'old', 'lib/helper.js', 'skill.exports.value = () => 7;');
+    const files = store.read('123', 'old').files;
+    assert.deepEqual(store.edit('123', 'old', null, null, 'renamed'), {
+        id: 'renamed', owner: '123', file: null, saved: true, previousId: 'old',
+    });
+    assert.throws(() => store.read('123', 'old'), /ENOENT/);
+    assert.deepEqual(store.read('123', 'renamed').files, files);
+    assert.equal((await store.use('123', 'renamed', 'name', null)).result, 'renamed');
+    assert.equal((await store.use('123', 'renamed', 'value', null)).result, 7);
+    assert.throws(() => store.read('456', 'renamed'), /ENOENT/);
+});
+
+test('instruction rename can include an edit and rejects collisions and invalid changes before writing', async t => {
+    const { store } = setup(t);
+    store.create('123', 'old', 'instructions', 'Original');
+    store.create('123', 'taken', 'instructions', 'Keep me');
+    for (const name of ['taken', '../456/escape', 'CON', '']) {
+        assert.throws(() => store.edit('123', 'old', 'instructions.md', 'Changed', name));
+        assert.equal((await store.load('123', 'old')).instructions, 'Original');
+    }
+    assert.throws(() => store.edit('123', 'old', '../escape.md', 'Changed', 'new'));
+    assert.throws(() => store.edit('123', 'old', null, 'Changed', 'new'), /together/);
+    assert.throws(() => store.edit('123', 'old', null, null), /file edit/);
+    assert.equal((await store.load('123', 'taken')).instructions, 'Keep me');
+    store.edit('123', 'old', 'instructions.md', 'Changed', 'new');
+    assert.equal((await store.load('123', 'new')).instructions, 'Changed');
+    assert.throws(() => store.read('123', 'old'), /ENOENT/);
+    store.edit('123', 'new', 'instructions.md', 'File edit', null);
+    assert.equal((await store.load('123', 'new')).instructions, 'File edit');
+});
+
 test('paths, links, required entry points and storage limits are enforced', async t => {
     const { root, store } = setup(t);
     for (const id of ['../456', '/tmp', 'a\\b', 'CON', 'a.b', '']) assert.throws(() => store.create('123', id, 'code', 'skill.exports = {};'));

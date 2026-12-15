@@ -40,6 +40,12 @@ Ask the bot to create, list, read, edit, load or use a skill. Skills persist und
 sender determines ownership; skill IDs come from folder names. These private
 runtime files are excluded from Git and the bot's source browsing tools.
 
+To rename a skill, use `edit_skill` with its current `id` and a `new_name`.
+Set `file` and `content` to `null` for a rename only, or supply both to edit a file
+at the same time. Set `new_name` to `null` for an ordinary file edit. Renaming
+moves the entire skill folder, preserves its files and owner, and changes its ID;
+use the returned ID for later calls. Existing skill names cannot be overwritten.
+
 Instruction skills contain `instructions.md` with plain English guidance. Loading
 or using one returns the instructions for the AI to apply to the current task.
 Code skills require `main.js` and may include helper `.js` files in subfolders.
