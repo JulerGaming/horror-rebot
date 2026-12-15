@@ -3,13 +3,14 @@ const { createHash } = require("node:crypto");
 
 const { LIVE_RATE, FRAME_BYTES, discordAudio } = require("./live-pcm");
 const { reasoningForModel } = require("./model-preferences");
+const { createLiveTools } = require("./live-tools");
 
-function liveDelegation(effort) {
+function liveDelegation(effort, { instructions, tools = [] } = {}) {
     const model = "gpt-6-astra";
-    return { type: "responses", responses: { model, reasoning: reasoningForModel(model, effort) } };
+    return { type: "responses", responses: { model, reasoning: reasoningForModel(model, effort), instructions, tools, tool_choice: 'auto', parallel_tool_calls: false } };
 }
 
-function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, timeout = 45000, history = [], onAudio, reasoningEffort } = {}) {
+function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, timeout = 45000, history = [], onAudio, reasoningEffort, instructions = 'You are Bismuth Assistant in Discord.', tools = [], executeTool } = {}) {
     return new Promise((resolve, reject) => {
         signal?.throwIfAborted();
         const socket = new Socket("wss://api.openai.com/v1/live/sessions", {
@@ -22,10 +23,20 @@ function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, time
         let started = false, finished = false, transcript = "";
         const convert = discordAudio();
         let silence, quiet, shutdown;
+        let busy = false;
         const deadline = setTimeout(() => finish(new Error(started
             ? (transcript.trim() ? "Live transcript did not settle" : "Live returned no transcript")
             : "Live session did not start")), timeout);
         const send = event => socket.send(JSON.stringify(event));
+        const toolBridge = createLiveTools({ send, executeTool, onError: finish,
+            isClosed: () => finished || signal?.aborted,
+            onBusy(value) {
+                busy = value;
+                clearTimeout(quiet);
+                // Wait for fresh spoken text after the backend finishes, rather
+                // than completing from an earlier "I'll check" acknowledgment.
+            },
+        });
         const abort = () => finish(new Error("Voice session stopped"));
         signal?.addEventListener("abort", abort, { once: true });
 
@@ -36,8 +47,8 @@ function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, time
             clearTimeout(quiet);
             clearInterval(silence);
             signal?.removeEventListener("abort", abort);
-            if (error) reject(error);
-            else resolve(transcript.trim());
+            // Let in-flight handlers settle before their caller cleans up resources.
+            toolBridge.idle().then(() => error ? reject(error) : resolve(transcript.trim()));
             if (socket.readyState === WebSocket.OPEN && started) {
                 send({ type: "session.close" });
                 shutdown = setTimeout(() => socket.terminate(), 15000);
@@ -48,9 +59,9 @@ function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, time
             type: "session.start",
             session: {
                 model: "gpt-live-1.1",
-                instructions: "You are Bismuth Assistant in Discord. Speak naturally with lively intonation and playful humor when appropriate. Match the caller's energy and language. Keep answers short. Do not claim to have performed Discord actions.",
+                instructions: instructions + '\nSpeak naturally and keep spoken answers brief. Delegate requests needing tools to the Responses backend. Report actions as complete only after tool confirmation.',
                 audio: { format: { type: "audio/pcm", rate: LIVE_RATE }, output: { voice: "cedar" } },
-                delegation: liveDelegation(reasoningEffort),
+                delegation: liveDelegation(reasoningEffort, { instructions, tools }),
             },
         }));
         socket.on("error", finish);
@@ -68,6 +79,7 @@ function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, time
                 }
                 if (finished) return;
                 if (event.type === "error") return finish(new Error(event.error?.code || "Live API error"));
+                toolBridge.handle(event);
                 if (event.type === "session.started" && !started) {
                     started = true;
                     // Maintain the audio clock without sending background conversations.
@@ -88,7 +100,7 @@ function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, time
                 // Silent audio frames continue indefinitely. Only text resets the timer.
                 if (!started || event.type !== "session.output_transcript.delta" || !event.delta) return;
                 transcript += event.delta;
-                if (transcript.trim()) {
+                if (transcript.trim() && !busy) {
                     clearTimeout(quiet);
                     quiet = setTimeout(() => finish(), gap);
                 }
