@@ -3975,7 +3975,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
             }
         },
         generateImage: async (args) => {
-            const { prompt, referenceUrls = [], referenceImageBufs = [] } = args;
+            const { prompt, referenceUrls = [], referenceImageBufs = [], size } = args;
             const { toFile } = require("openai");
             if (!Array.isArray(referenceImageBufs) || !Array.isArray(referenceUrls)) {
                 throw new Error('Image references must be arrays.');
@@ -4116,6 +4116,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                     model: useLocalAi ? "qwen-image-2.1" : "gpt-image-2.6-sunburst",
                     prompt,
                     n: 1,
+                    size: `${size.w}x${size.h}`,
                     output_format: "png"
                 };
 
@@ -4685,9 +4686,9 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                     prompt: { type: "string", description: "A prompt to tell the Image AI" },
                     referenceUrls: { type: "array", items: { type: "string" }, description: "Image URLs to use as references. Use [] when none." },
                     referenceImageBufs: { type: "array", items: { type: "string" }, description: "Screenshot IDs returned by view_webpage screenshot in this reply, or Base64 PNG/JPEG/WebP images (raw or data URLs). Prefer screenshot IDs. Use [] when none. These follow referenceUrls in order." },
-                    width: { type: "object", properties: { x: { type: "integer" }, y: { type: "integer" } }, required: ["x", "y"], additionalProperties: false }
+                    size: { type: "object", properties: { x: { type: "integer" }, y: { type: "integer" } }, required: ["x", "y"], additionalProperties: false }
                 },
-                required: ["prompt", "referenceUrls", "referenceImageBufs", "width"],
+                required: ["prompt", "referenceUrls", "referenceImageBufs", "size"],
                 additionalProperties: false,
             },
         }
@@ -5500,7 +5501,7 @@ const ballGifTenor = [
     "https://tenor.com/view/pepeballs-gif-7861594524755615584",
 ];
 
-const { property, get, set, max } = require("lodash");
+const { property, get, set, max, size } = require("lodash");
 const { GuildMember } = require("discord.js");
 const { play } = require("@elevenlabs/elevenlabs-js");
 const { audio } = require("@elevenlabs/elevenlabs-js/api/resources/dubbing/index.js");
