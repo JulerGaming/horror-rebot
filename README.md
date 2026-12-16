@@ -51,6 +51,12 @@ Tool calls run sequentially, duplicate call IDs are ignored, and hanging up prev
 queued calls from running. An already-started action may finish; voice failures
 after tool execution are not automatically retried through text chat.
 
+During `!call` and `!call everyone`, GPT-Live also has an `end_call` tool. It can
+hang up when asked or when the conversation is finished. This stops the call,
+disconnects the bot, and posts “Disconnected — Bismuth ended the call.” In group
+calls it ends the call for everyone. This tool is not available in ordinary text
+chat or wake-word replies.
+
 ### Custom skills
 
 Ask the bot to create, list, read, edit, load or use a skill. Skills persist under

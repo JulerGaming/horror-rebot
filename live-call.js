@@ -5,6 +5,12 @@ const { createLiveTools, liveInstructions } = require('./live-tools');
 
 const { LIVE_RATE, FRAME_BYTES, microphoneAudio } = require("./live-pcm");
 
+const endCallTool = {
+    type: 'function', name: 'end_call', strict: true,
+    description: 'End this live voice call immediately and disconnect. Use when the caller asks to hang up or the conversation is finished and you decide to end it. In a group call this ends the call for everyone. The app posts a disconnected message; no further speech or tools will run.',
+    parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
+};
+
 // Consume the same 40 ms from each speaker, preserving overlapping speech.
 function mixFrame(pending) {
     const sums = new Int32Array(960);
@@ -39,7 +45,16 @@ function startCall({ userId, everyone = false, reasoningEffort, connection, onRe
     const microphones = new Map();
     let ready = false, closed = false, clock, shutdown;
     let toolBusy = false, toolDeadline;
-    const toolBridge = createLiveTools({ send, executeTool,
+    const callTools = [...tools.filter(tool => tool.name !== 'end_call'), endCallTool];
+    const toolBridge = createLiveTools({ send,
+        executeTool: async (name, args) => {
+            if (name === 'end_call') {
+                close('assistant ended the call');
+                return 'Disconnected';
+            }
+            if (!executeTool) throw new Error('Live tools are unavailable');
+            return executeTool(name, args);
+        },
         isClosed: () => closed || controller.signal.aborted,
         onBusy(value) {
             if (value && !toolBusy) toolDeadline = setTimeout(() => close('tool deadline exceeded'), 300000);
@@ -81,10 +96,10 @@ function startCall({ userId, everyone = false, reasoningEffort, connection, onRe
         type: "session.start",
         session: {
             model: "gpt-live-1.1",
-            instructions: liveInstructions(instructions, tools) +
+            instructions: liveInstructions(instructions, callTools) +
                 (everyone ? '\nSeveral people can speak. Ask for clarification if voices overlap. Group tools include public information, browsing with a fresh browser profile, and image generation. Private skills, saved browser logins, sandbox files and privileged actions require an individual call or text because mixed audio cannot authenticate a speaker.' : ''),
             audio: { format: { type: "audio/pcm", rate: LIVE_RATE }, output: { voice: "cedar" } },
-            delegation: liveDelegation(everyone ? undefined : reasoningEffort, { instructions, tools }),
+            delegation: liveDelegation(everyone ? undefined : reasoningEffort, { instructions, tools: callTools }),
         },
     }));
     socket.on("message", data => {

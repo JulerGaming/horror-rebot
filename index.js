@@ -1576,8 +1576,11 @@ client.on("messageCreate", async message => {
             onEnd(reason) {
                 liveCalls.delete(guildId);
                 remove?.();
-                notify("Voice call ended (" + reason + ").");
-                if (everyone && channel.id !== message.channel.id) channel.send?.("Group voice call ended.").catch(() => { });
+                const disconnected = reason === 'assistant ended the call';
+                const notice = disconnected ? 'Disconnected — Bismuth ended the call.' : "Voice call ended (" + reason + ").";
+                notify(notice);
+                if (everyone && channel.id !== message.channel.id) channel.send?.(notice).catch(() => { });
+                if (disconnected) stopVoiceModeration(guildId);
                 if (!activeVoiceModeration.has(guildId) && connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
             },
         });
