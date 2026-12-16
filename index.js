@@ -1113,14 +1113,10 @@ function pcmToWav(pcm, sampleRate = VOICE_PCM_SAMPLE_RATE, channels = VOICE_PCM_
 }
 
 async function transcribePcm(pcm) {
-    const wav = pcmToWav(pcm);
     const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-    const file = await OpenAI.toFile(wav, "speech.wav", { type: "audio/wav" });
-    const result = await openai.audio.transcriptions.create({
-        file,
-        model: "whisper-1",
+    return require('./voice-transcription').transcribeSpeech(pcm, {
+        client: openai, toFile: OpenAI.toFile, pcmToWav,
     });
-    return (result.text || "").trim();
 }
 
 // Ensure a single capture pipeline exists for this guild's connection. Each finished
