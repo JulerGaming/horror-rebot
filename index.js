@@ -1600,7 +1600,7 @@ client.on("messageCreate", async message => {
             controller: callController,
             instructions: liveContext.instructions,
             tools: liveContext.tools,
-            executeTool: liveContext.executeTool,
+            executeTool: everyone ? undefined : liveContext.executeTool,
             executeSpeakerTurn: speakerAgent ? (speaker, text) => speakerAgent.submit(speaker, text) : undefined,
             cleanupTools: async () => {
                 try { await speakerAgent?.close(); }
@@ -4806,8 +4806,8 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
         }
     };
     const { toolOutput: formatToolOutput } = require('./live-tools');
-    // Mixed audio has no authenticated speaker ID. Never lend the call starter's
-    // private data or moderation privileges to unidentified group speakers.
+    // Keep group calls away from privileged account/server tools. Skill handlers
+    // are additionally scoped to the authenticated speaker's own Discord ID.
     const groupTools = new Set(['do_nothing', 'package', 'view_user_info', 'whois_domain_lookup',
         'read_server_code_lines', 'list_server_files', 'search_server_code', 'view_webpage', 'generateImage',
         ...skillTools.map(tool => tool.name)]);
