@@ -1076,6 +1076,7 @@ function containsBadWord(text) {
 // NOTE: this records and transcribes members' voice audio and costs money per minute of
 // speech (Whisper). It only runs after a moderator/user opts in, and announces itself.
 const prism = require("prism-media");
+const { shouldCaptureTranscript } = require("./live-call");
 
 // 48kHz, 16-bit, stereo PCM. Skip utterances shorter than ~0.4s to avoid wasting Whisper
 // calls on coughs/clicks, and cap very long ones so a hot mic can't run up huge bills.
@@ -1181,7 +1182,7 @@ function ensureVoiceCapture(connection, voiceChannel) {
             if (current) {
                 if (member.voice.channelId === current.channelId) current.push(userId, chunk);
                 if ((current.everyone || current.userId === userId) && !activeVoiceModeration.has(guildId)) guard?.refresh();
-                if (!activeVoiceModeration.has(guildId)) return;
+                if (!shouldCaptureTranscript(current, activeVoiceModeration.has(guildId))) return;
             }
             if (total < VOICE_MAX_BYTES) {
                 chunks.push(chunk);

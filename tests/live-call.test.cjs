@@ -1,11 +1,18 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter, once } = require("node:events");
-const { startCall } = require("../live-call");
+const { startCall, shouldCaptureTranscript } = require("../live-call");
 const { microphoneAudio, discordAudio } = require("../live-pcm");
 
 test("downmixes both stereo frames to mono", () => {
     assert.equal(microphoneAudio()(Buffer.from([0,0,100,0,200,0,100,0])).readInt16LE(), 100);
+});
+
+test("transcribes group-call speakers without changing ordinary live-call capture", () => {
+    assert.equal(shouldCaptureTranscript({ everyone: true, speakerAware: true }, false), true);
+    assert.equal(shouldCaptureTranscript({ everyone: true, speakerAware: false }, false), false);
+    assert.equal(shouldCaptureTranscript({ everyone: false, speakerAware: false }, true), true);
+    assert.equal(shouldCaptureTranscript(null, false), true);
 });
 
 for (const everyone of [false, true]) test(`end_call closes ${everyone ? 'group' : 'individual'} calls once and cancels queued tools`, async () => {
