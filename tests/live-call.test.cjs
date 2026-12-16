@@ -132,3 +132,37 @@ for (const everyone of [false, true]) test(everyone ? "group call mixes simultan
     assert.equal(ended, 1);
     assert.ok(aborted);
 });
+
+test('speaker-aware group calls submit each transcript with its Discord identity', async () => {
+    let socket;
+    const turns = [];
+    class Socket extends EventEmitter {
+        constructor() { super(); socket = this; this.readyState = 1; this.bufferedAmount = 0; this.sent = []; }
+        send(data) { this.sent.push(JSON.parse(data)); }
+        close() { this.readyState = 3; this.emit('close'); }
+    }
+    const call = startCall({
+        Socket, everyone: true, userId: 'caller', onReady() {}, onEnd() {},
+        executeSpeakerTurn: async (speaker, text) => {
+            turns.push({ speaker, text });
+            return text === 'small talk' ? null : `Handled for ${speaker.id}`;
+        },
+        playback() { return { write() {} }; },
+    });
+    try {
+        socket.emit('open');
+        assert.deepEqual(socket.sent[0].session.delegation, { type: 'client' });
+        socket.emit('message', JSON.stringify({ type: 'session.started' }));
+        await call.submitUtterance({ id: 'owner', displayName: 'Owner' }, async () => 'Generate an image');
+        await call.submitUtterance({ id: 'friend', displayName: 'Friend' }, async () => 'small talk');
+        assert.deepEqual(turns, [
+            { speaker: { id: 'owner', displayName: 'Owner' }, text: 'Generate an image' },
+            { speaker: { id: 'friend', displayName: 'Friend' }, text: 'small talk' },
+        ]);
+        assert.ok(socket.sent.some(event => event.type === 'session.commentary.append' && event.content.includes('Handled for owner')));
+        assert.ok(!socket.sent.some(event => event.type === 'session.commentary.append' && event.content.includes('small talk')));
+    } finally {
+        call.close();
+        socket.emit('message', JSON.stringify({ type: 'session.closed' }));
+    }
+});

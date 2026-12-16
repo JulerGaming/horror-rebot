@@ -80,12 +80,34 @@ test('the real chat setup supplies the live prompt, owner-bound tools and group 
     const fn = source.slice(source.indexOf('async function runChatGptReply('), source.indexOf('client.on("guildMemberUpdate"'));
     const memory = new Map([['channel:channel', [{ role: 'user', content: 'Existing history' }]]]);
     const launches = [], downloads = [];
+    let quotaCount = 5, generations = 0, moderations = 0, watermarks = 0, quotaReads = 0;
+    class FakeOpenAI {
+        constructor() {
+            this.images = {
+                generate: async () => {
+                    generations++;
+                    return { data: [{ b64_json: Buffer.from('generated image').toString('base64') }] };
+                },
+                edit: async () => {
+                    generations++;
+                    return { data: [{ b64_json: Buffer.from('generated image').toString('base64') }] };
+                },
+            };
+            this.moderations = { create: async () => {
+                moderations++;
+                return { results: [{ flagged: false }] };
+            } };
+        }
+    }
     const sandbox = {
         process: { env: {} },
         console: { log() {}, warn() {} },
         configl: { chatgptintegration: { enabled: true, prompt: 'Shared configured prompt' } },
         BOT_DISPLAY_NAME: 'Bismuth', client: { user: { id: 'bot' } },
-        chatMemory: memory, OpenAI: class {},
+        CODE_EDIT_OWNER_ID: '804839205309382676',
+        chatMemory: memory,         OpenAI: FakeOpenAI,
+        Buffer,
+        randomUUID: () => 'image-id',
         readModelChoice() {}, readReasoningEffort() {},
         skillTools: [{ type: 'function', name: 'list_skills' }],
         skillHandlers: owner => ({ list_skills: () => [{ owner }] }),
@@ -93,7 +115,11 @@ test('the real chat setup supplies the live prompt, owner-bound tools and group 
         __dirname: path.dirname(__dirname), path,
         fs: {
             mkdirSync() {}, existsSync: () => true,
-            readFileSync: () => JSON.stringify({ day: new Date().toISOString().slice(0, 10), count: 5 }),
+            readFileSync: () => {
+                quotaReads++;
+                return JSON.stringify({ day: new Date().toISOString().slice(0, 10), count: quotaCount });
+            },
+            writeFileSync() {}, renameSync() {},
         },
         puppeteer: { launch: async options => {
             launches.push(options);
@@ -108,6 +134,10 @@ test('the real chat setup supplies the live prompt, owner-bound tools and group 
         } },
         require: name => {
             if (name === 'openai') return { toFile() {} };
+            if (name === './photo-tools.js') return { watermarkAIImage: async image => {
+                watermarks++;
+                return Buffer.from(image, 'base64');
+            } };
             assert.equal(name, './live-tools'); return { toolOutput };
         },
     };
@@ -130,10 +160,11 @@ test('the real chat setup supplies the live prompt, owner-bound tools and group 
     assert.deepEqual(JSON.parse(await individual.executeTool('list_skills', {})), [{ owner: '123' }]);
     const group = await run(message(), { prepareLiveTools: true, groupCall: true });
     assert.equal(group.instructions, individual.instructions);
-    assert.ok(!group.tools.some(tool => tool.name === 'list_skills'));
+    assert.ok(group.tools.some(tool => tool.name === 'list_skills'));
     assert.ok(!group.tools.some(tool => tool.name === 'ban_member'));
     assert.ok(group.tools.some(tool => tool.name === 'view_webpage'));
     assert.ok(group.tools.some(tool => tool.name === 'generateImage'));
+    assert.deepEqual(JSON.parse(await group.executeTool('list_skills', {})), [{ owner: '123' }]);
     await assert.rejects(group.executeTool('ban_member', {}), /unavailable/);
     await assert.rejects(group.executeTool('view_webpage', { action: 'read' }), /Mock page reached/);
     assert.equal(launches.length, 1);
@@ -142,7 +173,22 @@ test('the real chat setup supplies the live prompt, owner-bound tools and group 
     const ownerMessage = message();
     ownerMessage.author.id = '804839205309382676';
     const ownerGroup = await run(ownerMessage, { prepareLiveTools: true, groupCall: true });
-    assert.match(await ownerGroup.executeTool('generateImage', { prompt: 'A cat', referenceUrls: [], referenceImageBufs: [], size: { x: 1024, y: 1024 } }), /Daily image limit reached/);
+    const imageArgs = { prompt: 'A cat', referenceUrls: [], referenceImageBufs: [], size: { x: 1024, y: 1024 } };
+    const quotaReadsBeforeOwner = quotaReads;
+    const ownerImage = await ownerGroup.executeTool('generateImage', imageArgs);
+    assert.equal(generations, 1);
+    assert.equal(quotaReads, quotaReadsBeforeOwner);
+    assert.equal(moderations, 0);
+    assert.equal(watermarks, 0);
+    assert.ok(Array.isArray(ownerImage));
+    assert.match(await group.executeTool('generateImage', imageArgs), /Daily image limit reached/);
+    assert.equal(generations, 1);
+    quotaCount = 0;
+    const friendImage = await group.executeTool('generateImage', imageArgs);
+    assert.ok(Array.isArray(friendImage));
+    assert.equal(generations, 2);
+    assert.equal(moderations, 1);
+    assert.equal(watermarks, 1);
     await ownerGroup.close();
     assert.deepEqual(JSON.parse(await group.executeTool('package', {})), { name: 'test-bot' });
     assert.deepEqual(memory.get('channel:channel'), [{ role: 'user', content: 'Existing history' }]);
