@@ -11,6 +11,10 @@ const endCallTool = {
     parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
 };
 
+function shouldCaptureTranscript(call, voiceModerationActive) {
+    return !call || voiceModerationActive || call.speakerAware === true;
+}
+
 // Consume the same 40 ms from each speaker, preserving overlapping speech.
 function mixFrame(pending) {
     const sums = new Int32Array(960);
@@ -176,4 +180,4 @@ function startCall({ userId, everyone = false, reasoningEffort, connection, onRe
     });
     return { userId, everyone, speakerAware, push, submitUtterance, close, dropSpeaker(id) { pending.delete(id); microphones.delete(id); } };
 }
-module.exports = { startCall, endCallTool };
+module.exports = { startCall, endCallTool, shouldCaptureTranscript };
