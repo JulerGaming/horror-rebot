@@ -24,7 +24,7 @@ test('speech retains padding and the original samples without amplifying noise',
     const silence = Buffer.alloc(48000 * 4);
     const result = prepareSpeech(Buffer.concat([silence, speech, silence]));
     assert.ok(Math.abs(result.voicedSeconds - 0.5) < 0.05);
-    assert.equal(result.pcm.length, (0.2 + 0.5 + 0.2) * 48000 * 4);
+    assert.equal(result.pcm.length, Math.round((0.2 + 0.5 + 0.2) * 48000 * 4));
     assert.deepEqual(result.pcm.subarray(0.2 * 48000 * 4, 0.7 * 48000 * 4), speech);
 });
 test('uncertain language, excessive text and repetition loops are rejected', () => {

@@ -1078,7 +1078,7 @@ function containsBadWord(text) {
 const prism = require("prism-media");
 const { shouldCaptureTranscript } = require("./live-call");
 
-// 48kHz, 16-bit, stereo PCM. Skip utterances shorter than ~0.4s to avoid wasting Whisper
+// 48kHz, 16-bit, stereo PCM. Skip utterances shorter than ~0.4s to avoid wasting transcription
 // calls on coughs/clicks, and cap very long ones so a hot mic can't run up huge bills.
 // (0.4s, not 0.8s, so quiet/short/noise-gated speakers aren't dropped before transcription.)
 const VOICE_PCM_SAMPLE_RATE = 48000;
@@ -1091,7 +1091,7 @@ const VOICE_SILENCE_MS = 1000; // end an utterance after 1s of silence
 const voiceCaptures = new Map(); // guildId -> { connection, voiceChannel, consumers:Set, recording:Set, onSpeakingStart, receiver }
 const liveCalls = new Map();
 
-// Wraps raw PCM (s16le) in a minimal WAV container so Whisper can read it.
+// Wraps raw PCM (s16le) in a minimal WAV container for transcription.
 function pcmToWav(pcm, sampleRate = VOICE_PCM_SAMPLE_RATE, channels = VOICE_PCM_CHANNELS, bitDepth = 16) {
     const blockAlign = channels * bitDepth / 8;
     const byteRate = sampleRate * blockAlign;
@@ -1121,7 +1121,7 @@ async function transcribePcm(pcm) {
 
 // Ensure a single capture pipeline exists for this guild's connection. Each finished
 // utterance is dispatched to every consumer as { member, voiceChannel, pcm, getTranscript }.
-// getTranscript() transcribes lazily and caches, so N consumers => at most one Whisper call.
+// getTranscript() transcribes lazily and caches, so N consumers => at most one transcription call.
 function ensureVoiceCapture(connection, voiceChannel) {
     const guildId = voiceChannel.guild.id;
     let cap = voiceCaptures.get(guildId);
