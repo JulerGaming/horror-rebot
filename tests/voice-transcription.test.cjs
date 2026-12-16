@@ -43,7 +43,7 @@ test('transcription uses the current model, trimmed audio and filtered output', 
         client: { audio: { transcriptions: { create: async args => {
             request = args;
             return { text: '  Hello Bismuth  ', languages: [{ code: 'en' }] };
-        } } },
+        } } } },
     });
     assert.equal(result, 'Hello Bismuth');
     assert.equal(request.model, 'gpt-transcribe');

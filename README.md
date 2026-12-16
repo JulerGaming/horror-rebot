@@ -41,12 +41,20 @@ to its Responses backend; the bot runs the existing handlers with the caller's
 Discord identity and permission checks. Image results reach the backend as images,
 and call attachments are posted in the text channel where the call started.
 
-`!call everyone` uses the same base prompt with public-information tools, browsing
-and image generation. Group browsing uses a fresh temporary profile with downloads
-disabled. Images use the call starter's daily quota, with moderation and watermarking
-enabled even when the starter is the owner. Mixed audio cannot authenticate individual
-speakers, so private skills, sandbox files, saved browser logins and privileged actions
-require an individual call or text.
+`!call everyone` transcribes each Discord speaker's separate audio stream and binds
+their requests to their authenticated Discord ID. Custom skills belong to that
+speaker, and image generation uses their quota: owner requests keep the existing
+unlimited/no-watermark exemption, while other users have the daily limit and watermark.
+Claiming another person's identity in speech does not change tool ownership. Replies
+and requested skill results are shared with the call. Group browsing uses a fresh
+temporary profile with downloads disabled; sandbox access, saved logins and moderation
+actions still require an individual call or text.
+
+Voice transcription uses `gpt-transcribe`. Silence, very weak audio and isolated
+clicks are skipped before transcription. Leading/trailing silence is trimmed with
+200 ms of padding; uncertain-language output, obvious repetition loops and implausibly
+long transcripts are discarded before they reach tools. These checks reduce false
+transcripts but cannot guarantee accuracy; very quiet speech may need to be repeated.
 Tool calls run sequentially, duplicate call IDs are ignored, and hanging up prevents
 queued calls from running. An already-started action may finish; voice failures
 after tool execution are not automatically retried through text chat.
