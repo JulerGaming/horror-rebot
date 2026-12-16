@@ -213,3 +213,30 @@ test('speaker-aware calls can end through Live without running caller-bound tool
         if (socket.readyState < 3) socket.close();
     }
 });
+
+test('live calls stay connected through prolonged silence', async () => {
+    let socket;
+    const ended = [];
+    class Socket extends EventEmitter {
+        constructor() { super(); socket = this; this.readyState = 1; this.bufferedAmount = 0; this.sent = []; }
+        send(data) { this.sent.push(JSON.parse(data)); }
+        close() { this.readyState = 3; this.emit('close'); }
+    }
+    const call = startCall({
+        Socket, everyone: false, userId: 'caller', onReady() {}, onEnd: reason => ended.push(reason),
+        playback() { return { write() {} }; },
+    });
+    const originalNow = Date.now;
+    try {
+        socket.emit('open');
+        socket.emit('message', JSON.stringify({ type: 'session.started' }));
+        Date.now = () => originalNow() + 91000;
+        await new Promise(resolve => setTimeout(resolve, 60));
+        assert.deepEqual(ended, []);
+        assert.ok(socket.sent.some(event => event.type === 'session.input_audio.append'));
+    } finally {
+        Date.now = originalNow;
+        call.close();
+        socket.emit('message', JSON.stringify({ type: 'session.closed' }));
+    }
+});

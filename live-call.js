@@ -68,11 +68,9 @@ function startCall({ userId, everyone = false, reasoningEffort, connection, onRe
             if (value && !toolBusy) toolDeadline = setTimeout(() => close('tool deadline exceeded'), 300000);
             if (!value) clearTimeout(toolDeadline);
             toolBusy = value;
-            lastSpeech = Date.now();
         },
         onError: error => close(error.message),
     });
-    let lastSpeech = Date.now();
     const startup = setTimeout(() => close("startup timeout"), 12000);
     function close(reason = "ended") {
         if (closed) return;
@@ -94,9 +92,6 @@ function startCall({ userId, everyone = false, reasoningEffort, connection, onRe
         if (closed || !ready || (!everyone && id !== userId)) return;
         if (!microphones.has(id)) microphones.set(id, microphoneAudio());
         const mono = microphones.get(id)(pcm);
-        for (let i = 0; i < mono.length; i += 2) {
-            if (Math.abs(mono.readInt16LE(i)) > 250) { lastSpeech = Date.now(); break; }
-        }
         // Bound jitter to half a second so delayed packets cannot build a long backlog.
         pending.set(id, Buffer.concat([pending.get(id) || Buffer.alloc(0), mono]).subarray(-LIVE_RATE));
     }
@@ -129,7 +124,6 @@ function startCall({ userId, everyone = false, reasoningEffort, connection, onRe
         }).finally(() => {
             speakerJobs--;
             toolBusy = speakerJobs > 0;
-            lastSpeech = Date.now();
             if (!toolBusy) clearTimeout(toolDeadline);
         });
         speakerQueue = task;
@@ -160,10 +154,8 @@ function startCall({ userId, everyone = false, reasoningEffort, connection, onRe
             if (event.type === "session.started" && !ready) {
                 ready = true;
                 clearTimeout(startup);
-                lastSpeech = Date.now();
                 // Discord stops delivering Opus during silence. Preserve the Live audio clock.
                 clock = setInterval(() => {
-                    if (!toolBusy && Date.now() - lastSpeech > 90000) return close("90 seconds of inactivity");
                     if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 96000) return close("connection stalled");
                     const frame = mixFrame(pending);
                     send({ type: "session.input_audio.append", audio: frame.toString("base64") });
