@@ -1558,6 +1558,42 @@ client.on("messageCreate", async message => {
             await liveContext.close();
             return;
         }
+        let speakerAgent;
+        if (everyone) {
+            const { createSpeakerAgent } = require("./live-speakers");
+            speakerAgent = createSpeakerAgent({
+                signal: callController.signal,
+                endCall: () => liveCalls.get(guildId)?.close("assistant ended the call"),
+                endCallTool: require("./live-call").endCallTool,
+                async isPresent(userId) {
+                    let member = channel.guild.members.cache.get(userId);
+                    if (!member) member = await channel.guild.members.fetch(userId);
+                    return member.voice.channelId === channel.id && liveCalls.get(guildId)?.everyone === true;
+                },
+                async createContext(speaker) {
+                    let member = channel.guild.members.cache.get(speaker.id);
+                    if (!member) member = await channel.guild.members.fetch(speaker.id);
+                    if (member.voice.channelId !== channel.id) throw new Error("The speaker is no longer in this call");
+                    const synthetic = makeSyntheticMessage(member, channel, message.channel, "Live group-call request");
+                    synthetic.voiceSignal = callController.signal;
+                    const context = await runChatGptReply(synthetic, { prepareLiveTools: true, groupCall: true });
+                    if (!context?.executeTool) throw new Error("Speaker tools could not be initialized");
+                    return {
+                        ...context,
+                        deliverReply: async content => {
+                            const delivered = await message.channel.send({ content, allowedMentions: { parse: [] } });
+                            if (!delivered) throw new Error("Could not deliver the speaker reply");
+                        },
+                    };
+                },
+                createClient(userId) {
+                    const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+                    openai.discordModelChoice = readModelChoice(userId, "chat");
+                    openai.discordReasoningEffort = readReasoningEffort(userId);
+                    return openai;
+                },
+            });
+        }
         let remove;
         const call = require("./live-call").startCall({
             connection, userId: message.author.id, everyone,
@@ -1565,7 +1601,11 @@ client.on("messageCreate", async message => {
             instructions: liveContext.instructions,
             tools: liveContext.tools,
             executeTool: liveContext.executeTool,
-            cleanupTools: liveContext.close,
+            executeSpeakerTurn: speakerAgent ? (speaker, text) => speakerAgent.submit(speaker, text) : undefined,
+            cleanupTools: async () => {
+                try { await speakerAgent?.close(); }
+                finally { await liveContext.close(); }
+            },
             reasoningEffort: readReasoningEffort(message.author.id),
             onReady() {
                 if (!everyone) return notify("Live call connected. Only your microphone streams to GPT-Live. Everyone in voice can hear my replies. Type `!hangup` to stop.");
@@ -1586,7 +1626,14 @@ client.on("messageCreate", async message => {
         });
         call.channelId = channel.id;
         liveCalls.set(guildId, call);
-        remove = addVoiceConsumer(connection, channel, () => { });
+        remove = addVoiceConsumer(connection, channel, ({ member, getTranscript }) => {
+            if (everyone) {
+                call.submitUtterance({
+                    id: member.id,
+                    displayName: member.displayName || member.user.globalName || member.user.username,
+                }, getTranscript);
+            }
+        });
         stopVoiceAssistant(guildId);
     } catch (error) {
         await liveContext?.close();
@@ -4029,7 +4076,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
 
             // daily limit
 
-            if (groupCall || userId !== "804839205309382676") {
+            if (userId !== CODE_EDIT_OWNER_ID) {
                 const quotaDir = path.join(__dirname, "image-generation-usage");
                 fs.mkdirSync(quotaDir, { recursive: true });
                 quotaFile = path.join(quotaDir, `${userId}.json`);
@@ -4053,7 +4100,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                 if (!useLocalAi) openai.discordModelChoice = readModelChoice(message.author.id, 'image');
                 // image prompt moderation
 
-                if (groupCall || userId !== "804839205309382676") {
+                if (userId !== CODE_EDIT_OWNER_ID) {
                     if (typeof prompt !== "string" || !prompt.trim()) {
                         throw new Error("An image prompt is required.");
                     }
@@ -4141,7 +4188,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                 let buffer;
 
                 // Apply the visible sparkle to everyone except the owner.
-                if (groupCall || userId !== "804839205309382676") {
+                if (userId !== CODE_EDIT_OWNER_ID) {
                     buffer = await watermarkAIImage(image);
                 } else {
                     buffer = Buffer.from(image, "base64");
@@ -4762,7 +4809,8 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
     // Mixed audio has no authenticated speaker ID. Never lend the call starter's
     // private data or moderation privileges to unidentified group speakers.
     const groupTools = new Set(['do_nothing', 'package', 'view_user_info', 'whois_domain_lookup',
-        'read_server_code_lines', 'list_server_files', 'search_server_code', 'view_webpage', 'generateImage']);
+        'read_server_code_lines', 'list_server_files', 'search_server_code', 'view_webpage', 'generateImage',
+        ...skillTools.map(tool => tool.name)]);
     const liveToolDefinitions = groupCall ? tools.filter(tool => groupTools.has(tool.name)) : tools;
     let liveToolsExecuted = false;
     const executeLiveTool = async (name, args) => {

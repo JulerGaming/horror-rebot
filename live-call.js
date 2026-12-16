@@ -111,7 +111,7 @@ function startCall({ userId, everyone = false, reasoningEffort, connection, onRe
                     '. Their request is being handled under their own permissions: ' + JSON.stringify(text.slice(0, 300)) +
                     '. Wait for the backend result before answering this request.' });
             const result = await executeSpeakerTurn(identity, text);
-            if (closed) return;
+            if (closed || !result) return;
             // Appends are limited to 500 tokens. The full answer is delivered in
             // the text channel by the speaker backend; Live receives a short cue.
             send({ type: 'session.commentary.append', delegation_id: null,
