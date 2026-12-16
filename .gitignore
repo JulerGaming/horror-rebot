@@ -178,10 +178,10 @@ dist
 public/issues.txt
 
 # Browser
-/browser/
+/browser
 /screenshot-gallery-data/
-/skills/
+/skills
 
 # Local data
-/sandbox/
+/sandbox
 /image-generation-usage/
