@@ -1,7 +1,7 @@
 const WebSocket = require("ws");
 const { createHash } = require("node:crypto");
 const { discordAudio, discordPlayback, liveDelegation } = require("./live-voice");
-const { createLiveTools } = require('./live-tools');
+const { createLiveTools, liveInstructions } = require('./live-tools');
 
 const { LIVE_RATE, FRAME_BYTES, microphoneAudio } = require("./live-pcm");
 
@@ -81,8 +81,8 @@ function startCall({ userId, everyone = false, reasoningEffort, connection, onRe
         type: "session.start",
         session: {
             model: "gpt-live-1.1",
-            instructions: instructions + '\nTalk naturally, keep spoken turns brief, and listen when interrupted. Delegate requests needing tools to the Responses backend. Only report actions as complete after tool confirmation.' +
-                (everyone ? ' Several people can speak. Ask for clarification if voices overlap. Tools are limited to public information because mixed audio cannot authenticate a speaker. Ask for private or privileged requests through a direct call or text.' : ''),
+            instructions: liveInstructions(instructions, tools) +
+                (everyone ? '\nSeveral people can speak. Ask for clarification if voices overlap. Group tools include public information, browsing with a fresh browser profile, and image generation. Private skills, saved browser logins, sandbox files and privileged actions require an individual call or text because mixed audio cannot authenticate a speaker.' : ''),
             audio: { format: { type: "audio/pcm", rate: LIVE_RATE }, output: { voice: "cedar" } },
             delegation: liveDelegation(everyone ? undefined : reasoningEffort, { instructions, tools }),
         },

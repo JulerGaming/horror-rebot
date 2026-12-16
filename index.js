@@ -3422,6 +3422,17 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
             }
             if (!webpageBrowser?.connected) {
                 webpageTabs.clear();
+                if (groupCall) {
+                    // Omitting userDataDir gives this group a temporary profile.
+                    // Never reuse the call starter's cookies or download directory.
+                    webpageBrowser = await puppeteer.launch({
+                        executablePath: './browser/chrome.exe',
+                        headless: false,
+                        defaultViewport: { width: 1280, height: 800 },
+                        timeout: 30000,
+                    });
+                    await webpageBrowser.defaultBrowserContext().setDownloadBehavior({ policy: 'deny' });
+                } else {
                 const downloadDir = path.join(__dirname, 'sandbox', message.author.id);
                 await fs.promises.mkdir(downloadDir, { recursive: true });
                 const profileDir = path.join(__dirname, 'browser', 'data', message.author.id, 'Default');
@@ -3450,6 +3461,7 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
                     policy: 'allow',
                     downloadPath: downloadDir,
                 });
+                }
                 webpagePage = await webpageBrowser.newPage();
             }
             if (action === 'new_tab') webpagePage = await webpageBrowser.newPage();
@@ -4014,7 +4026,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
 
             // daily limit
 
-            if (userId !== "804839205309382676") {
+            if (groupCall || userId !== "804839205309382676") {
                 const quotaDir = path.join(__dirname, "image-generation-usage");
                 fs.mkdirSync(quotaDir, { recursive: true });
                 quotaFile = path.join(quotaDir, `${userId}.json`);
@@ -4038,7 +4050,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                 if (!useLocalAi) openai.discordModelChoice = readModelChoice(message.author.id, 'image');
                 // image prompt moderation
 
-                if (userId !== "804839205309382676") {
+                if (groupCall || userId !== "804839205309382676") {
                     if (typeof prompt !== "string" || !prompt.trim()) {
                         throw new Error("An image prompt is required.");
                     }
@@ -4126,7 +4138,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                 let buffer;
 
                 // Apply the visible sparkle to everyone except the owner.
-                if (userId !== "804839205309382676") {
+                if (groupCall || userId !== "804839205309382676") {
                     buffer = await watermarkAIImage(image);
                 } else {
                     buffer = Buffer.from(image, "base64");
@@ -4747,7 +4759,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
     // Mixed audio has no authenticated speaker ID. Never lend the call starter's
     // private data or moderation privileges to unidentified group speakers.
     const groupTools = new Set(['do_nothing', 'package', 'view_user_info', 'whois_domain_lookup',
-        'read_server_code_lines', 'list_server_files', 'search_server_code']);
+        'read_server_code_lines', 'list_server_files', 'search_server_code', 'view_webpage', 'generateImage']);
     const liveToolDefinitions = groupCall ? tools.filter(tool => groupTools.has(tool.name)) : tools;
     let liveToolsExecuted = false;
     const executeLiveTool = async (name, args) => {

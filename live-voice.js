@@ -3,7 +3,7 @@ const { createHash } = require("node:crypto");
 
 const { LIVE_RATE, FRAME_BYTES, discordAudio } = require("./live-pcm");
 const { reasoningForModel } = require("./model-preferences");
-const { createLiveTools } = require("./live-tools");
+const { createLiveTools, liveInstructions } = require("./live-tools");
 
 function liveDelegation(effort, { instructions, tools = [] } = {}) {
     const model = "gpt-6-astra";
@@ -58,7 +58,7 @@ function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, time
             type: "session.start",
             session: {
                 model: "gpt-live-1.1",
-                instructions: instructions + '\nSpeak naturally and keep spoken answers brief. Delegate requests needing tools to the Responses backend. Report actions as complete only after tool confirmation.',
+                instructions: liveInstructions(instructions, tools),
                 audio: { format: { type: "audio/pcm", rate: LIVE_RATE }, output: { voice: "cedar" } },
                 delegation: liveDelegation(reasoningEffort, { instructions, tools }),
             },

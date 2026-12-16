@@ -72,4 +72,16 @@ function toolOutput(name, args, output) {
     return JSON.stringify(output);
 }
 
-module.exports = { createLiveTools, toolOutput };
+function liveInstructions(instructions, tools = []) {
+    const capabilities = tools.filter(tool => tool.type === 'function').map(tool =>
+        `- ${tool.name}: ${(tool.description || tool.name).replace(/\s+/g, ' ').slice(0, 300)}`);
+    return instructions + '\nSpeak naturally and keep spoken answers brief.\n' +
+        'Backchannel policy: Acknowledge briefly without interrupting the caller.\n' +
+        'Interruption policy: Listen when interrupted.\nDelegation policy:\nBackend tools available in this session:\n' +
+        (capabilities.join('\n') || '- No application tools configured.') + '\n' +
+        'Delegate to the backend when a request needs one of these capabilities. These are built-in tools, not saved custom skills; do not search custom skills to find them. ' +
+        'For browsing or image creation, delegate when view_webpage or generateImage is listed. Do not claim a listed capability is unavailable merely because you cannot call it directly from the voice model. ' +
+        'Wait for backend results before reporting success or a tool failure. Do not guess results.';
+}
+
+module.exports = { createLiveTools, toolOutput, liveInstructions };

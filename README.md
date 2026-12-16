@@ -41,9 +41,12 @@ to its Responses backend; the bot runs the existing handlers with the caller's
 Discord identity and permission checks. Image results reach the backend as images,
 and call attachments are posted in the text channel where the call started.
 
-`!call everyone` uses the same base prompt with public-information tools only.
-Mixed audio cannot authenticate individual speakers, so private skills, sandbox
-files, browser sessions and privileged actions require an individual call or text.
+`!call everyone` uses the same base prompt with public-information tools, browsing
+and image generation. Group browsing uses a fresh temporary profile with downloads
+disabled. Images use the call starter's daily quota, with moderation and watermarking
+enabled even when the starter is the owner. Mixed audio cannot authenticate individual
+speakers, so private skills, sandbox files, saved browser logins and privileged actions
+require an individual call or text.
 Tool calls run sequentially, duplicate call IDs are ignored, and hanging up prevents
 queued calls from running. An already-started action may finish; voice failures
 after tool execution are not automatically retried through text chat.
