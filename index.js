@@ -4119,7 +4119,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                     model: useLocalAi ? "qwen-image-2.1" : "gpt-image-2.6-sunburst",
                     prompt,
                     n: 1,
-                    size: `${size.w}x${size.h}`,
+                    size: `${size.x}x${size.y}`,
                     output_format: "png"
                 };
 
