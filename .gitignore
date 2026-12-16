@@ -181,3 +181,7 @@ public/issues.txt
 /browser/
 /screenshot-gallery-data/
 /skills/
+
+# Local data
+/sandbox/
+/image-generation-usage/
