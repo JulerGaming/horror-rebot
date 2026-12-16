@@ -126,6 +126,7 @@ test('the real chat setup supplies the live prompt, owner-bound tools and group 
     assert.ok(individual.instructions.startsWith('Shared configured prompt'));
     assert.ok(individual.instructions.includes('Custom skills'));
     assert.ok(individual.tools.some(tool => tool.name === 'generateImage'));
+    assert.ok(!individual.tools.some(tool => tool.name === 'end_call'));
     assert.deepEqual(JSON.parse(await individual.executeTool('list_skills', {})), [{ owner: '123' }]);
     const group = await run(message(), { prepareLiveTools: true, groupCall: true });
     assert.equal(group.instructions, individual.instructions);

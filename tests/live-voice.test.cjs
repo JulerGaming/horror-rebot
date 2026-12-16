@@ -31,6 +31,7 @@ test("voice forwards supported effort to the reasoning model and otherwise uses 
     for (const effort of ["low", "none", undefined]) {
         const { socket, result } = start(500, undefined, effort);
         const backend = socket.sent[0].session.delegation.responses;
+        assert.ok(!backend.tools.some(tool => tool.name === 'end_call'));
         assert.deepEqual(backend.reasoning, effort === "low" ? { effort } : undefined);
         socket.receive("session.output_transcript.delta", "Hi");
         assert.equal(await result, "Hi");

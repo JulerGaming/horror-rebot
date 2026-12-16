@@ -8,6 +8,48 @@ test("downmixes both stereo frames to mono", () => {
     assert.equal(microphoneAudio()(Buffer.from([0,0,100,0,200,0,100,0])).readInt16LE(), 100);
 });
 
+for (const everyone of [false, true]) test(`end_call closes ${everyone ? 'group' : 'individual'} calls once and cancels queued tools`, async () => {
+    let socket, aborted = false, cleaned = 0, executed = 0;
+    const ended = [];
+    class Socket extends EventEmitter {
+        constructor() { super(); socket = this; this.readyState = 1; this.sent = []; }
+        send(data) { this.sent.push(JSON.parse(data)); }
+        close() { this.readyState = 3; this.emit('close'); }
+    }
+    const call = startCall({
+        Socket, everyone, userId: 'caller', onReady() {}, onEnd: reason => ended.push(reason),
+        tools: [{ type: 'function', name: 'package' }],
+        executeTool: async () => { executed++; return 'done'; },
+        cleanupTools: async () => { cleaned++; },
+        playback(_, signal) {
+            signal.addEventListener('abort', () => { aborted = true; });
+            return { write() {} };
+        },
+    });
+    socket.emit('open');
+    const session = socket.sent[0].session;
+    assert.equal(session.delegation.responses.tools.filter(tool => tool.name === 'end_call').length, 1);
+    assert.match(session.instructions, /end_call/);
+    const receive = event => socket.emit('message', JSON.stringify(event));
+    receive({ type: 'session.started' });
+    const delegated = event => receive({ type: 'response.event', delegation_id: 'd', event });
+    delegated({ type: 'response.created', response: { id: 'r' } });
+    for (const [call_id, name] of [['end', 'end_call'], ['later', 'package']]) {
+        delegated({ type: 'response.output_item.done', item: { type: 'function_call', call_id, name, arguments: '{}' } });
+    }
+    delegated({ type: 'response.completed', response: { id: 'r', output: [] } });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(ended, ['assistant ended the call']);
+    assert.ok(aborted);
+    assert.equal(cleaned, 1);
+    assert.equal(executed, 0);
+    assert.equal(socket.sent.filter(event => event.type === 'session.close').length, 1);
+    assert.ok(!socket.sent.some(event => event.type === 'response.create'));
+    receive({ type: 'session.closed' });
+    call.close();
+    assert.equal(ended.length, 1);
+});
+
 test("48 kHz round trip preserves speech and rejects aliasing across packet boundaries", () => {
     for (const hz of [1000, 10000, 16000]) {
         const input = Buffer.alloc(7680);
