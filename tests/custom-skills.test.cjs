@@ -51,6 +51,19 @@ test('renaming preserves helper files and ownership and updates code metadata', 
     assert.throws(() => store.read('456', 'renamed'), /ENOENT/);
 });
 
+test('deleting a skill removes only that sender’s matching skill', async t => {
+    const { root, store } = setup(t);
+    store.create('123', 'writing', 'code', 'skill.exports.run = () => "123";');
+    store.edit('123', 'writing', 'helper.js', 'module.exports = true;');
+    store.create('456', 'writing', 'instructions', 'Keep this skill.');
+
+    assert.deepEqual(store.deleteSkill('123', 'writing'), { id: 'writing', owner: '123', deleted: true });
+    assert.equal(fs.existsSync(path.join(root, '123', 'writing')), false);
+    assert.equal((await store.load('456', 'writing')).instructions, 'Keep this skill.');
+    assert.throws(() => store.deleteSkill('123', 'writing'), /ENOENT/);
+    assert.throws(() => store.deleteSkill('123', '../456/writing'), /Invalid skill ID/);
+});
+
 test('instruction rename can include an edit and rejects collisions and invalid changes before writing', async t => {
     const { store } = setup(t);
     store.create('123', 'old', 'instructions', 'Original');
@@ -121,6 +134,8 @@ test('every skill tool has a handler and never accepts an owner argument', () =>
         assert.equal(tool.parameters.additionalProperties, false);
         assert.equal('owner' in tool.parameters.properties, false);
     }
+    assert.ok(skillTools.some(tool => tool.name === 'delete_skill'));
+    assert.equal(typeof handlers.delete_skill, 'function');
     const source = fs.readFileSync(path.join(__dirname, '../index.js'), 'utf8');
     assert.match(source, /\.\.\.skillHandlers\(message.author.id\)/);
     assert.match(source, /\.\.\.skillTools/);
