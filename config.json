@@ -15,7 +15,7 @@
     "aimoderation": {
       "enabled": false
     },
-    "voice": "cedar"
+    "voice": "voice_6b21f213d76081919fa1c4dd967d1229"
   },
   "GitHub": true
 }
