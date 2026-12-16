@@ -4,6 +4,8 @@ const { createHash } = require("node:crypto");
 const { LIVE_RATE, FRAME_BYTES, discordAudio } = require("./live-pcm");
 const { reasoningForModel } = require("./model-preferences");
 const { createLiveTools, liveInstructions } = require("./live-tools");
+const { config } = require("dotenv");
+const cfg = require('./config.json');
 
 function liveDelegation(effort, { instructions, tools = [] } = {}) {
     const model = "gpt-6-astra";
@@ -59,7 +61,7 @@ function liveReply(userId, query, signal, { Socket = WebSocket, gap = 1800, time
             session: {
                 model: "gpt-live-1.1",
                 instructions: liveInstructions(instructions, tools),
-                audio: { format: { type: "audio/pcm", rate: LIVE_RATE }, output: { voice: "cedar" } },
+                audio: { format: { type: "audio/pcm", rate: LIVE_RATE }, output: { voice: cfg.chatgptintegration.voice } },
                 delegation: liveDelegation(reasoningEffort, { instructions, tools }),
             },
         }));
