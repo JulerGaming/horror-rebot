@@ -51,13 +51,14 @@ function startCall({ userId, everyone = false, reasoningEffort, connection, onRe
     let ready = false, closed = false, clock, shutdown;
     let toolBusy = false, toolDeadline;
     let speakerQueue = Promise.resolve(), speakerJobs = 0;
-    const callTools = [...tools.filter(tool => tool.name !== 'end_call'), endCallTool];
+    const callTools = speakerAware ? [endCallTool] : [...tools.filter(tool => tool.name !== 'end_call'), endCallTool];
     const toolBridge = createLiveTools({ send,
         executeTool: async (name, args) => {
             if (name === 'end_call') {
                 close('assistant ended the call');
                 return 'Disconnected';
             }
+            if (speakerAware) throw new Error('Speaker-bound tools are handled separately');
             if (!executeTool) throw new Error('Live tools are unavailable');
             return executeTool(name, args);
         },
@@ -154,7 +155,7 @@ function startCall({ userId, everyone = false, reasoningEffort, connection, onRe
             }
             if (closed) return;
             if (event.type === "error") return close(event.error?.code || "API error");
-            if (!speakerAware) toolBridge.handle(event);
+            toolBridge.handle(event);
             if (event.type === "session.started" && !ready) {
                 ready = true;
                 clearTimeout(startup);

@@ -173,3 +173,43 @@ test('speaker-aware group calls submit each transcript with its Discord identity
         socket.emit('message', JSON.stringify({ type: 'session.closed' }));
     }
 });
+
+test('speaker-aware calls can end through Live without running caller-bound tools', async () => {
+    let socket, cleaned = 0, callerTools = 0;
+    const ended = [];
+    class Socket extends EventEmitter {
+        constructor() { super(); socket = this; this.readyState = 1; this.bufferedAmount = 0; this.sent = []; }
+        send(data) { this.sent.push(JSON.parse(data)); }
+        close() { this.readyState = 3; this.emit('close'); }
+    }
+    const call = startCall({
+        Socket, everyone: true, userId: 'caller', onReady() {}, onEnd: reason => ended.push(reason),
+        tools: [{ type: 'function', name: 'package' }],
+        executeTool: async () => { callerTools++; return 'not allowed'; },
+        executeSpeakerTurn: async () => 'speaker turn',
+        cleanupTools: async () => { cleaned++; },
+        playback() { return { write() {} }; },
+    });
+    try {
+        socket.emit('open');
+        const session = socket.sent[0].session;
+        assert.deepEqual(session.delegation, { type: 'client' });
+        assert.match(session.instructions, /- end_call:/);
+        assert.doesNotMatch(session.instructions, /- package:/);
+        socket.emit('message', JSON.stringify({ type: 'session.started' }));
+        const delegated = event => socket.emit('message', JSON.stringify({ type: 'response.event', delegation_id: 'd1', event }));
+        delegated({ type: 'response.created', response: { id: 'r1' } });
+        delegated({ type: 'response.output_item.done', item: { type: 'function_call', call_id: 'end', name: 'end_call', arguments: '{}' } });
+        delegated({ type: 'response.completed', response: { id: 'r1', output: [] } });
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(ended, ['assistant ended the call']);
+        assert.equal(callerTools, 0);
+        assert.ok(socket.sent.some(event => event.type === 'session.close'));
+        socket.emit('message', JSON.stringify({ type: 'session.closed' }));
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(cleaned, 1);
+    } finally {
+        call.close();
+        if (socket.readyState < 3) socket.close();
+    }
+});
