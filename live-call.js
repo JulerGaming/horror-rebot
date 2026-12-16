@@ -2,6 +2,7 @@ const WebSocket = require("ws");
 const { createHash } = require("node:crypto");
 const { discordAudio, discordPlayback, liveDelegation } = require("./live-voice");
 const { createLiveTools, liveInstructions } = require('./live-tools');
+const config = require('./config.json');
 
 const { LIVE_RATE, FRAME_BYTES, microphoneAudio } = require("./live-pcm");
 
