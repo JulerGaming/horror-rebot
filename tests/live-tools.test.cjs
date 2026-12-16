@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createLiveTools, toolOutput } = require('../live-tools');
+const { createLiveTools, toolOutput, liveInstructions } = require('../live-tools');
 
 function setup(executeTool, options = {}) {
     const sent = [], errors = [], busy = [];
@@ -59,6 +59,19 @@ test('image tool results stay structured while ordinary arrays remain JSON', () 
     assert.equal(toolOutput('test', {}, undefined), '');
 });
 
+test('the voice prompt names actual backend capabilities and distinguishes them from skills', () => {
+    const instructions = liveInstructions('Shared prompt', [
+        { type: 'function', name: 'view_webpage', description: 'Browse pages' },
+        { type: 'function', name: 'generateImage', description: 'Generate images' },
+    ]);
+    assert.ok(instructions.startsWith('Shared prompt'));
+    assert.match(instructions, /- view_webpage: Browse pages/);
+    assert.match(instructions, /- generateImage: Generate images/);
+    assert.match(instructions, /not saved custom skills/);
+    assert.match(instructions, /Delegate to the backend/);
+    assert.ok(!liveInstructions('Shared prompt', []).includes('- generateImage:'));
+});
+
 test('the real chat setup supplies the live prompt, owner-bound tools and group restrictions', async () => {
     const fs = require('node:fs');
     const path = require('node:path');
@@ -66,6 +79,7 @@ test('the real chat setup supplies the live prompt, owner-bound tools and group 
     const source = fs.readFileSync(path.join(__dirname, '../index.js'), 'utf8');
     const fn = source.slice(source.indexOf('async function runChatGptReply('), source.indexOf('client.on("guildMemberUpdate"'));
     const memory = new Map([['channel:channel', [{ role: 'user', content: 'Existing history' }]]]);
+    const launches = [], downloads = [];
     const sandbox = {
         process: { env: {} },
         console: { log() {}, warn() {} },
@@ -76,7 +90,26 @@ test('the real chat setup supplies the live prompt, owner-bound tools and group 
         skillTools: [{ type: 'function', name: 'list_skills' }],
         skillHandlers: owner => ({ list_skills: () => [{ owner }] }),
         package: { name: 'test-bot' },
-        require: name => { assert.equal(name, './live-tools'); return { toolOutput }; },
+        __dirname: path.dirname(__dirname), path,
+        fs: {
+            mkdirSync() {}, existsSync: () => true,
+            readFileSync: () => JSON.stringify({ day: new Date().toISOString().slice(0, 10), count: 5 }),
+        },
+        puppeteer: { launch: async options => {
+            launches.push(options);
+            return {
+                connected: true, close: async () => {},
+                defaultBrowserContext: () => ({ setDownloadBehavior: async value => downloads.push(value) }),
+                newPage: async () => ({
+                    isClosed: () => false, setDefaultTimeout() {}, setDefaultNavigationTimeout() {},
+                    bringToFront: async () => { throw new Error('Mock page reached'); },
+                }),
+            };
+        } },
+        require: name => {
+            if (name === 'openai') return { toFile() {} };
+            assert.equal(name, './live-tools'); return { toolOutput };
+        },
     };
     const run = vm.runInNewContext(fn + '\nrunChatGptReply;', sandbox);
     const controller = new AbortController();
@@ -98,7 +131,18 @@ test('the real chat setup supplies the live prompt, owner-bound tools and group 
     assert.equal(group.instructions, individual.instructions);
     assert.ok(!group.tools.some(tool => tool.name === 'list_skills'));
     assert.ok(!group.tools.some(tool => tool.name === 'ban_member'));
+    assert.ok(group.tools.some(tool => tool.name === 'view_webpage'));
+    assert.ok(group.tools.some(tool => tool.name === 'generateImage'));
     await assert.rejects(group.executeTool('ban_member', {}), /unavailable/);
+    await assert.rejects(group.executeTool('view_webpage', { action: 'read' }), /Mock page reached/);
+    assert.equal(launches.length, 1);
+    assert.equal(launches[0].userDataDir, undefined);
+    assert.equal(downloads[0].policy, 'deny');
+    const ownerMessage = message();
+    ownerMessage.author.id = '804839205309382676';
+    const ownerGroup = await run(ownerMessage, { prepareLiveTools: true, groupCall: true });
+    assert.match(await ownerGroup.executeTool('generateImage', { prompt: 'A cat', referenceUrls: [], referenceImageBufs: [], size: { x: 1024, y: 1024 } }), /Daily image limit reached/);
+    await ownerGroup.close();
     assert.deepEqual(JSON.parse(await group.executeTool('package', {})), { name: 'test-bot' });
     assert.deepEqual(memory.get('channel:channel'), [{ role: 'user', content: 'Existing history' }]);
     controller.abort();
