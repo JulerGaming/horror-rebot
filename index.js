@@ -3951,7 +3951,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                             try {
                                 try {
                                     view = require('./screenshot-gallery.js').openCommandView(message.author.id);
-                                    await updateWorkingMessage(false, `executeCmd ([Click here to see live logs](<${view.url}>))`);
+                                    await updateWorkingMessage(false, `\`${args.cmd}\` ([Click here to see live logs](<${view.url}>))`, null, "Executing");
                                 } catch (viewerError) {
                                     if (args.liveOutput === true) throw viewerError;
                                     console.warn('Command viewer unavailable:', viewerError.message);
@@ -5005,6 +5005,8 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                         await updateWorkingMessage(`Loaded ${args.id}`);
                     } else if (item.name == "use_skill") {
                         await updateWorkingMessage(`Ran ${args.id}`);
+                    } else if (item.name == "executeCmd") {
+                        await updateWorkingMessage(`Executed ${args.cmd}`);
                     } else {
                         await updateWorkingMessage(`Ran ${item.name}`);
                     }
