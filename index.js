@@ -3886,7 +3886,6 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
         executeCmd: async (args) => {
             const cmd = args.cmd;
             const dir = path.join(__dirname, "sandbox", message.author.id)
-            const sandboxed = args.sandboxed;
 
             if (typeof cmd !== 'string' || !cmd.trim() || cmd.includes('\0')) return 'Invalid command.';
             // Classify content separately: Omni does not authorize shell execution.
@@ -4721,10 +4720,9 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                 type: "object",
                 properties: {
                     cmd: { type: "string", description: "Command to execute (can also have arguments)" },
-                    liveOutput: { type: "boolean", description: "Only set true when the sender requests live command output. Posts a Discord-authenticated read-only viewer link before execution. Otherwise false." },
-                    sandboxed: { type: "boolean", description: "True means that the command will run without access to the Internet or file access."}
+                    liveOutput: { type: "boolean", description: "Only set true when the sender requests live command output. Posts a Discord-authenticated read-only viewer link before execution. Otherwise false." }
                 },
-                required: ["cmd", "liveOutput", "sandboxed"],
+                required: ["cmd", "liveOutput"],
                 additionalProperties: false,
             },
         },
