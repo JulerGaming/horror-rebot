@@ -4720,6 +4720,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                 properties: {
                     cmd: { type: "string", description: "Command to execute (can also have arguments)" },
                     liveOutput: { type: "boolean", description: "Only set true when the sender requests live command output. Posts a Discord-authenticated read-only viewer link before execution. Otherwise false." },
+                    sandboxed: { type: "boolean", description: "True means that the command will run without access to the Internet or file access."}
                 },
                 required: ["cmd", "liveOutput"],
                 additionalProperties: false,
@@ -5006,7 +5007,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                     } else if (item.name == "use_skill") {
                         await updateWorkingMessage(`Ran ${args.id}`);
                     } else if (item.name == "executeCmd") {
-                        await updateWorkingMessage(`Executed ${args.cmd}`);
+                        await updateWorkingMessage(`Executed \`${args.cmd}\``);
                     } else {
                         await updateWorkingMessage(`Ran ${item.name}`);
                     }
