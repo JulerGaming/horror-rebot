@@ -3900,8 +3900,10 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
 
             // Authorize operations in code, never by asking a model to approve shell text.
             const list = /^dir(?: \/b)?$/i.test(cmd);
-            const read = /^type ([a-z0-9_][a-z0-9_.-]{0,119}\.(?:txt|py|js|json|csv|md|log))$/i.exec(cmd);
-            if (!list && !read) return 'Unsupported command. Allowed: dir, dir /b, type filename.ext (root text files only). Host shell and renderers disabled.';
+            let read = /^type ([a-z0-9_][a-z0-9_.-]{0,119}\.(?:txt|py|js|json|csv|md|log))$/i.exec(cmd);
+            const render = cmd === 'blender hopper.py' && message.author.id === '804839205309382676';
+            if (render) read = [cmd, 'hopper.py'];
+            if (!list && !read) return 'Unsupported command. Allowed: dir, dir /b, type filename.ext (root text files only). Host shell disabled.';
             try {
                 const root = fs.realpathSync(__dirname);
                 for (const folder of [path.dirname(dir), dir]) {
@@ -3920,6 +3922,34 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
                     const data = Buffer.alloc(32769);
                     const size = fs.readSync(fd, data, 0, data.length, 0);
                     if (size > 32768 || data.subarray(0, size).includes(0)) return 'Only text files up to 32 KiB are supported.';
+                    if (cmd === 'blender hopper.py' && message.author.id === '804839205309382676') {
+                        // Trusted local Linux image: Blender, /bin/sh and GNU timeout. No host mounts.
+                        const image = process.env.BISMUTH_BLENDER_IMAGE;
+                        if (!/^sha256:[a-f0-9]{64}$/.test(image || '')) return 'Set BISMUTH_BLENDER_IMAGE to the full trusted local Docker image ID (sha256:...).';
+                        const docker = 'C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe';
+                        const args = ['run', '--rm', '-i', '--pull=never', '--name=bismuth-hopper-render',
+                            '--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
+                            '--user=65534:65534', '--memory=3g', '--memory-swap=3g', '--cpus=2', '--pids-limit=128',
+                            '--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=512m,mode=1777', '-w', '/tmp', '-e', 'HOME=/tmp',
+                            '--entrypoint=/bin/sh', image, '-ec',
+                            'cat > scene.py; timeout -k 5s 300s blender -b --factory-startup --disable-autoexec -t 2 --python-exit-code 1 -P scene.py >&2; test -f Bismuth.png; cat Bismuth.png'];
+                        return await new Promise(resolve => {
+                            const child = require('node:child_process').execFile(docker, args, {
+                                windowsHide: true, timeout: 330000, encoding: 'buffer', maxBuffer: 10 * 1024 * 1024
+                            }, (err, png) => {
+                                if (err) return resolve(err.code === 'ENOENT' ? 'Docker Desktop CLI not found.' : 'Isolated render failed. Check Docker Linux engine, local image, scene and 300s limit.');
+                                if (!png || png.length < 45 || png.readUInt32BE(0) !== 0x89504e47 || png.readUInt32BE(4) !== 0x0d0a1a0a || png.readUInt32BE(png.length - 8) !== 0x49454e44) return resolve('No complete PNG returned.');
+                                try {
+                                    if (fs.realpathSync(dir) !== path.join(root, path.relative(__dirname, dir))) return resolve('Sandbox changed.');
+                                    const output = `Bismuth-${Date.now()}.png`;
+                                    fs.writeFileSync(path.join(dir, output), png, { flag: 'wx' });
+                                    resolve({ exitCode: 0, lines: ['Rendered ' + output] });
+                                } catch { resolve('Could not save render in sandbox.'); }
+                            });
+                            child.stdin.on('error', () => {});
+                            child.stdin.end(data.subarray(0, size));
+                        });
+                    }
                     return { exitCode: 0, lines: [data.toString('utf8', 0, size)] };
                 } finally { fs.closeSync(fd); }
             } catch { return 'Sandbox or file unavailable.'; }
