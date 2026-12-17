@@ -3480,34 +3480,34 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
                     });
                     await webpageBrowser.defaultBrowserContext().setDownloadBehavior({ policy: 'deny' });
                 } else {
-                const downloadDir = path.join(__dirname, 'sandbox', message.author.id);
-                await fs.promises.mkdir(downloadDir, { recursive: true });
-                const profileDir = path.join(__dirname, 'browser', 'data', message.author.id, 'Default');
-                const preferencesPath = path.join(profileDir, 'Preferences');
-                await fs.promises.mkdir(profileDir, { recursive: true });
-                let preferences = {};
-                try {
-                    preferences = JSON.parse(await fs.promises.readFile(preferencesPath, 'utf8'));
-                } catch (error) {
-                    // Never overwrite existing preferences if reading or parsing fails.
-                    if (error.code !== 'ENOENT') throw error;
-                }
-                // Chrome: On startup > Open the New Tab page (5), not restore (1).
-                preferences.session = { ...preferences.session, restore_on_startup: 5 };
-                const temporaryPreferencesPath = `${preferencesPath}.startup.tmp`;
-                await fs.promises.writeFile(temporaryPreferencesPath, JSON.stringify(preferences), 'utf8');
-                await fs.promises.rename(temporaryPreferencesPath, preferencesPath);
-                webpageBrowser = await puppeteer.launch({
-                    executablePath: './browser/chrome.exe',
-                    headless: false,
-                    defaultViewport: { width: 1280, height: 800 },
-                    timeout: 30000,
-                    userDataDir: path.join(__dirname, 'browser', 'data', message.author.id),
-                });
-                await webpageBrowser.defaultBrowserContext().setDownloadBehavior({
-                    policy: 'allow',
-                    downloadPath: downloadDir,
-                });
+                    const downloadDir = path.join(__dirname, 'sandbox', message.author.id);
+                    await fs.promises.mkdir(downloadDir, { recursive: true });
+                    const profileDir = path.join(__dirname, 'browser', 'data', message.author.id, 'Default');
+                    const preferencesPath = path.join(profileDir, 'Preferences');
+                    await fs.promises.mkdir(profileDir, { recursive: true });
+                    let preferences = {};
+                    try {
+                        preferences = JSON.parse(await fs.promises.readFile(preferencesPath, 'utf8'));
+                    } catch (error) {
+                        // Never overwrite existing preferences if reading or parsing fails.
+                        if (error.code !== 'ENOENT') throw error;
+                    }
+                    // Chrome: On startup > Open the New Tab page (5), not restore (1).
+                    preferences.session = { ...preferences.session, restore_on_startup: 5 };
+                    const temporaryPreferencesPath = `${preferencesPath}.startup.tmp`;
+                    await fs.promises.writeFile(temporaryPreferencesPath, JSON.stringify(preferences), 'utf8');
+                    await fs.promises.rename(temporaryPreferencesPath, preferencesPath);
+                    webpageBrowser = await puppeteer.launch({
+                        executablePath: './browser/chrome.exe',
+                        headless: false,
+                        defaultViewport: { width: 1280, height: 800 },
+                        timeout: 30000,
+                        userDataDir: path.join(__dirname, 'browser', 'data', message.author.id),
+                    });
+                    await webpageBrowser.defaultBrowserContext().setDownloadBehavior({
+                        policy: 'allow',
+                        downloadPath: downloadDir,
+                    });
                 }
                 webpagePage = await webpageBrowser.newPage();
             }
@@ -4933,7 +4933,14 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
 
                 if (item?.type !== "function_call") { continue; }
                 executedAnyTool = true;
-                await updateWorkingMessage(false, item.name);
+
+                if (item.name == "load_skill") {
+                    await updateWorkingMessage(`Loading ${args.id}`);
+                } else if (item.name == "use_skill") {
+                    await updateWorkingMessage(false, args.id);
+                } else {
+                    await updateWorkingMessage(false, item.name);
+                }
 
                 // IMPORTANT: include the function_call item itself in the next request,
                 // otherwise the API will reject the corresponding function_call_output.
@@ -4990,7 +4997,15 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                     (resultStatus.ok === false || resultStatus.success === false || resultStatus.error ||
                         resultStatus.denied === true || resultStatus.approved === false)) ||
                     (typeof resultStatus === "string" && /^(error\b|failed\b|denied\b|permission denied\b|unauthorized\b)/i.test(resultStatus.trim()));
-                if (!failed) { await updateWorkingMessage(`Ran ${item.name}`); }
+                if (!failed) {
+                    if (item.name == "load_skill") {
+                        await updateWorkingMessage(`Loaded ${args.id}`);
+                    } else if (item.name == "use_skill") {
+                        await updateWorkingMessage(`Ran ${args.id}`);
+                    } else {
+                        await updateWorkingMessage(`Ran ${item.name}`);
+                    }
+                }
 
                 conversation.push({
                     type: "function_call_output",
