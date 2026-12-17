@@ -3886,6 +3886,7 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
         executeCmd: async (args) => {
             const cmd = args.cmd;
             const dir = path.join(__dirname, "sandbox", message.author.id)
+            const sandboxed = args.sandboxed;
 
             if (typeof cmd !== 'string' || !cmd.trim() || cmd.includes('\0')) return 'Invalid command.';
             // Classify content separately: Omni does not authorize shell execution.
@@ -3910,6 +3911,7 @@ Allow public internet access, including web requests, API calls and downloads. A
 Reject any command that could change the server outside that tree, directly or indirectly. Include temporary files, caches, logs, installs, registry, persistent environment changes, services, scheduled tasks, permissions, security settings and interference with other processes.
 Reject access to private host data, secrets, other users' files, local or private network services and metadata endpoints. Never allow sending host secrets over the network.
 Review every chained command, pipe, redirect, expansion, nested shell and child process. Reject path escapes through traversal, links, junctions, device or network paths. Reject background jobs, opaque scripts and execution of downloaded code.
+Allow extracting ZIP files as long as they are kept inside the sandbox folder. If it writes to, for example, C:/Dummy, BLOCK IT!
 For FFmpeg, quoted filter labels and separators, lavfi sources, numbered frame sequences, local ASS subtitles, fontsdir, render-arial.ttf, overlays, raw video/audio, H.264/AAC and MP4 output are normal rendering operations. Check actual cmd.exe expansion, embedded file references, protocols, outputs and cache writes. Permit fully visible procedural Node.js frame and audio generation subject to the same rules. Never approve a script based on its filename. Reject uncertain effects.
 Return exactly YES only if all effects are clear and permitted. Otherwise return NO.`
                     }, { role: 'user', content: input }],
@@ -4722,7 +4724,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                     liveOutput: { type: "boolean", description: "Only set true when the sender requests live command output. Posts a Discord-authenticated read-only viewer link before execution. Otherwise false." },
                     sandboxed: { type: "boolean", description: "True means that the command will run without access to the Internet or file access."}
                 },
-                required: ["cmd", "liveOutput"],
+                required: ["cmd", "liveOutput", "sandboxed"],
                 additionalProperties: false,
             },
         },
