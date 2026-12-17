@@ -4934,6 +4934,9 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                 if (item?.type !== "function_call") { continue; }
                 executedAnyTool = true;
 
+                let args = {};
+                try { args = item.arguments ? JSON.parse(item.arguments) : {}; } catch { args = {}; }
+
                 if (item.name == "load_skill") {
                     await updateWorkingMessage(`Loading ${args.id}`);
                 } else if (item.name == "use_skill") {
@@ -4948,8 +4951,6 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
 
                 const handler = serverFunctionHandlers[item.name];
                 let output;
-                let args = {};
-                try { args = item.arguments ? JSON.parse(item.arguments) : {}; } catch { args = {}; }
                 const caller = message?.author?.tag || message?.author?.id || "unknown";
                 if (!handler) {
                     console.log(`[ServerFunction][CALL] Unknown function requested: ${item.name} by ${caller} args:`, args);
