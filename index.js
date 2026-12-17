@@ -3911,6 +3911,7 @@ Reject any command that could change the server outside that tree, directly or i
 Reject access to private host data, secrets, other users' files, local or private network services and metadata endpoints. Never allow sending host secrets over the network.
 Review every chained command, pipe, redirect, expansion, nested shell and child process. Reject path escapes through traversal, links, junctions, device or network paths. Reject background jobs, opaque scripts and execution of downloaded code.
 Allow extracting ZIP files as long as they are kept inside the sandbox folder. If it writes to, for example, C:/Dummy, BLOCK IT!
+Allow rendering Blender files as soon as the video / image output is located inside the sandbox.
 For FFmpeg, quoted filter labels and separators, lavfi sources, numbered frame sequences, local ASS subtitles, fontsdir, render-arial.ttf, overlays, raw video/audio, H.264/AAC and MP4 output are normal rendering operations. Check actual cmd.exe expansion, embedded file references, protocols, outputs and cache writes. Permit fully visible procedural Node.js frame and audio generation subject to the same rules. Never approve a script based on its filename. Reject uncertain effects.
 Return exactly YES only if all effects are clear and permitted. Otherwise return NO.`
                     }, { role: 'user', content: input }],
