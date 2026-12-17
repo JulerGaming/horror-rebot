@@ -3959,7 +3959,31 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
                         const scene = data.subarray(0, size);
                         const hash = require('node:crypto').createHash('sha256').update(scene).digest('hex');
                         const approved = (process.env.BISMUTH_BLENDER_SHA256 ?? process.env.BISMUTH_HOPPER_SHA256 ?? '').toLowerCase().split(/[\s,]+/);
-                        if (!approved.includes(hash)) return 'Review the self-contained scene and add its SHA-256 to BISMUTH_BLENDER_SHA256 (comma-separated).';
+                        if (!approved.includes(hash)) {
+                            if (message.author.id !== '804839205309382676') return 'Only the owner can authorize an unlisted scene.';
+                            const key = require('node:crypto').randomUUID();
+                            const review = await message.author.send({
+                                content: `Run ${name} once? Review the attached Python first. Blender runs directly on the bot host with access to local files and the network. Only approve trusted, self-contained code.`,
+                                files: [{ attachment: Buffer.from(scene), name: name + '.txt' }],
+                                components: [{ type: 1, components: [
+                                    { type: 2, style: 4, label: 'Run once on host', custom_id: key },
+                                    { type: 2, style: 2, label: 'Cancel', custom_id: key + '-no' }
+                                ] }]
+                            });
+                            const choice = await review.awaitMessageComponent({ time: 120000,
+                                filter: i => i.user.id === message.author.id && [key, key + '-no'].includes(i.customId)
+                            }).catch(() => null);
+                            if (!choice) {
+                                await review.edit({ components: [] }).catch(() => {});
+                                return 'Render approval expired. Nothing executed.';
+                            }
+                            await choice.update({ components: [] });
+                            if (choice.customId !== key) return 'Render cancelled.';
+                            // Pass the reviewed bytes directly to Blender, never reopen the script.
+                            for (const folder of [path.dirname(dir), dir]) {
+                                if (fs.lstatSync(folder).isSymbolicLink() || fs.realpathSync(folder) !== path.join(root, path.relative(__dirname, folder))) return 'Unexpected sandbox directory.';
+                            }
+                        }
                         const exe = process.env.BISMUTH_BLENDER_EXE || '';
                         if (process.platform !== 'win32' || !/^C:\\Program Files\\Blender Foundation\\Blender [0-9.]+\\blender\.exe$/i.test(exe) || fs.realpathSync(exe).toLowerCase() !== exe.toLowerCase()) return 'Set BISMUTH_BLENDER_EXE to the official Blender installation under C:\\Program Files\\Blender Foundation.';
                         const work = fs.mkdtempSync(path.join(dir, 'render-'));
