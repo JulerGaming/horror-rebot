@@ -3901,8 +3901,8 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
             // Authorize operations in code, never by asking a model to approve shell text.
             const list = /^dir(?: \/b)?$/i.test(cmd);
             let read = /^type ([a-z0-9_][a-z0-9_.-]{0,119}\.(?:txt|py|js|json|csv|md|log))$/i.exec(cmd);
-            const render = cmd === 'blender hopper.py';
-            if (render) read = [cmd, 'hopper.py'];
+            const render = /^blender ([a-z0-9_][a-z0-9_.-]{0,119}\.py)$/i.exec(cmd);
+            if (render) read = render;
             if (!list && !read) return 'Unsupported command. Allowed: dir, dir /b, type filename.ext (root text files only). Host shell disabled.';
             try {
                 const root = fs.realpathSync(__dirname);
@@ -3926,13 +3926,15 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
                         // Local execution is NOT isolation. Pin only an independently reviewed, self-contained scene.
                         const scene = data.subarray(0, size);
                         const hash = require('node:crypto').createHash('sha256').update(scene).digest('hex');
-                        if (hash !== process.env.BISMUTH_HOPPER_SHA256?.toLowerCase()) return 'Local rendering disabled: review hopper.py and configure BISMUTH_HOPPER_SHA256 for the approved bytes.';
+                        const approved = (process.env.BISMUTH_BLENDER_SHA256 ?? process.env.BISMUTH_HOPPER_SHA256 ?? '').toLowerCase().split(/[\s,]+/);
+                        if (!approved.includes(hash)) return 'Review the self-contained scene and add its SHA-256 to BISMUTH_BLENDER_SHA256 (comma-separated).';
                         const exe = process.env.BISMUTH_BLENDER_EXE || '';
                         if (process.platform !== 'win32' || !/^C:\\Program Files\\Blender Foundation\\Blender [0-9.]+\\blender\.exe$/i.test(exe) || fs.realpathSync(exe).toLowerCase() !== exe.toLowerCase()) return 'Set BISMUTH_BLENDER_EXE to the official Blender installation under C:\\Program Files\\Blender Foundation.';
                         const work = fs.mkdtempSync(path.join(dir, 'render-'));
                         try {
                             const env = { SystemRoot: 'C:\\Windows', PATH: 'C:\\Windows\\System32', TEMP: work, TMP: work, USERPROFILE: work, APPDATA: work, LOCALAPPDATA: work, BLENDER_USER_RESOURCES: work };
-                            const args = ['-b', '--factory-startup', '--disable-autoexec', '-t', '2', '--python-exit-code', '1', '--python-expr', 'import sys; exec(compile(sys.stdin.buffer.read(), "hopper.py", "exec"), {"__name__":"__main__", "__file__":"hopper.py"})'];
+                            env.BISMUTH_SCENE_NAME = name;
+                            const args = ['-b', '--factory-startup', '--disable-autoexec', '-t', '2', '--python-exit-code', '1', '--python-expr', 'import os, sys; scene_name = os.environ["BISMUTH_SCENE_NAME"]; exec(compile(sys.stdin.buffer.read(), scene_name, "exec"), {"__name__":"__main__", "__file__":scene_name})'];
                             const error = await new Promise(resolve => {
                                 const child = require('node:child_process').execFile(exe, args, {
                                     cwd: work, env, windowsHide: true, timeout: 300000, maxBuffer: 10 * 1024 * 1024
@@ -3941,14 +3943,28 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
                                 child.stdin.end(scene);
                             });
                             if (error) return error.killed ? 'Blender stopped: time or log limit reached.' : 'Blender failed to render the approved scene.';
-                            const result = path.join(work, 'Bismuth.png');
-                            if (!fs.existsSync(result)) return 'Blender did not produce Bismuth.png.';
+                            const renders = fs.readdirSync(work).filter(f => /\.(png|mp4)$/i.test(f));
+                            if (renders.length !== 1) return 'Expected one PNG or MP4 in the render working directory.';
+                            const result = path.join(work, renders[0]);
+                            const ext = path.extname(result).toLowerCase();
                             const info = fs.lstatSync(result);
                             if (!info.isFile() || info.nlink !== 1 || info.size > 10 * 1024 * 1024 || fs.realpathSync(result) !== path.join(root, path.relative(__dirname, result))) return 'Invalid or oversized render.';
-                            const png = fs.readFileSync(result);
-                            if (png.length < 45 || png.readUInt32BE(0) !== 0x89504e47 || png.readUInt32BE(4) !== 0x0d0a1a0a || png.readUInt32BE(png.length - 8) !== 0x49454e44) return 'No complete PNG returned.';
-                            const output = `Bismuth-${Date.now()}.png`;
-                            fs.writeFileSync(path.join(dir, output), png, { flag: 'wx' });
+                            const media = fs.readFileSync(result);
+                            if (ext === '.png') {
+                                if (media.length < 45 || media.readUInt32BE(0) !== 0x89504e47 || media.readUInt32BE(4) !== 0x0d0a1a0a || media.readUInt32BE(media.length - 8) !== 0x49454e44) return 'No complete PNG returned.';
+                            } else {
+                                const boxes = new Set();
+                                for (let pos = 0; pos < media.length;) {
+                                    if (pos + 8 > media.length) return 'Truncated MP4.';
+                                    const len = media.readUInt32BE(pos);
+                                    if (len < 8 || len > media.length - pos) return 'Invalid MP4 box.';
+                                    boxes.add(media.toString('latin1', pos + 4, pos + 8));
+                                    pos += len;
+                                }
+                                if (!['ftyp', 'moov', 'mdat'].every(box => boxes.has(box))) return 'Incomplete MP4.';
+                            }
+                            const output = `${path.parse(name).name}-${Date.now()}${ext}`;
+                            fs.writeFileSync(path.join(dir, output), media, { flag: 'wx' });
                             return { exitCode: 0, lines: ['Rendered ' + output] };
                         } finally {
                             if (fs.realpathSync(work) === path.join(root, path.relative(__dirname, work))) fs.rmSync(work, { recursive: true, force: true });
