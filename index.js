@@ -3901,7 +3901,7 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
             // Authorize operations in code, never by asking a model to approve shell text.
             const list = /^dir(?: \/b)?$/i.test(cmd);
             let read = /^type ([a-z0-9_][a-z0-9_.-]{0,119}\.(?:txt|py|js|json|csv|md|log))$/i.exec(cmd);
-            const render = cmd === 'blender hopper.py' && message.author.id === '804839205309382676';
+            const render = cmd === 'blender hopper.py';
             if (render) read = [cmd, 'hopper.py'];
             if (!list && !read) return 'Unsupported command. Allowed: dir, dir /b, type filename.ext (root text files only). Host shell disabled.';
             try {
@@ -3922,7 +3922,7 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
                     const data = Buffer.alloc(32769);
                     const size = fs.readSync(fd, data, 0, data.length, 0);
                     if (size > 32768 || data.subarray(0, size).includes(0)) return 'Only text files up to 32 KiB are supported.';
-                    if (cmd === 'blender hopper.py' && message.author.id === '804839205309382676') {
+                    if (render) {
                         // Local execution is NOT isolation. Pin only an independently reviewed, self-contained scene.
                         const scene = data.subarray(0, size);
                         const hash = require('node:crypto').createHash('sha256').update(scene).digest('hex');
