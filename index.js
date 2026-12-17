@@ -3902,7 +3902,9 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
             const list = /^dir(?: \/b)?$/i.test(cmd);
             let read = /^type ([a-z0-9_][a-z0-9_.-]{0,119}\.(?:txt|py|js|json|csv|md|log))$/i.exec(cmd);
             const render = /^blender ([a-z0-9_][a-z0-9_.-]{0,119}\.py)$/i.exec(cmd);
-            if (render) read = render;
+            const draft = /^draft-blender ([a-z0-9_][a-z0-9_-]{0,119}\.py)\r?\n([\s\S]+)$/i.exec(cmd);
+            if (draft && message.author.id !== '804839205309382676') return 'Owner only.';
+            if (render || draft) read = render || draft;
             if (!list && !read) return 'Unsupported command. Allowed: dir, dir /b, type filename.ext (root text files only). Host shell disabled.';
             try {
                 const root = fs.realpathSync(__dirname);
