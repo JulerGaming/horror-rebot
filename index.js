@@ -3923,28 +3923,36 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
                     const size = fs.readSync(fd, data, 0, data.length, 0);
                     if (size > 32768 || data.subarray(0, size).includes(0)) return 'Only text files up to 32 KiB are supported.';
                     if (cmd === 'blender hopper.py' && message.author.id === '804839205309382676') {
-                        // Admin-managed disposable Linux VM: restrict egress and resources at the hypervisor.
-                        if (process.env.BISMUTH_BLENDER_VM !== 'enabled') return 'Configure the bismuth-render-vm SSH alias and pin its host key before enabling BISMUTH_BLENDER_VM.';
-                        const ssh = 'C:\\Windows\\System32\\OpenSSH\\ssh.exe';
-                        const args = ['-T', '-a', '-x', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
-                            '-o', 'ClearAllForwardings=yes', '-o', 'ConnectTimeout=10', 'bismuth-render-vm',
-                            `set -eu; umask 077; work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT; cd "$work"; export HOME="$work" TMPDIR="$work"; cat > scene.py; timeout -k 5s 300s blender -b --factory-startup --disable-autoexec -t 2 --python-exit-code 1 -P scene.py >&2; test -f Bismuth.png; cat Bismuth.png`];
-                        return await new Promise(resolve => {
-                            const child = require('node:child_process').execFile(ssh, args, {
-                                windowsHide: true, timeout: 330000, encoding: 'buffer', maxBuffer: 10 * 1024 * 1024
-                            }, (err, png) => {
-                                if (err) return resolve(err.code === 'ENOENT' ? 'Windows OpenSSH client not found.' : 'Render failed. Check the SSH alias, pinned host key, VM, Blender and 300s limit.');
-                                if (!png || png.length < 45 || png.readUInt32BE(0) !== 0x89504e47 || png.readUInt32BE(4) !== 0x0d0a1a0a || png.readUInt32BE(png.length - 8) !== 0x49454e44) return resolve('No complete PNG returned.');
-                                try {
-                                    if (fs.realpathSync(dir) !== path.join(root, path.relative(__dirname, dir))) return resolve('Sandbox changed.');
-                                    const output = `Bismuth-${Date.now()}.png`;
-                                    fs.writeFileSync(path.join(dir, output), png, { flag: 'wx' });
-                                    resolve({ exitCode: 0, lines: ['Rendered ' + output] });
-                                } catch { resolve('Could not save render in sandbox.'); }
+                        // Local execution is NOT isolation. Pin only an independently reviewed, self-contained scene.
+                        const scene = data.subarray(0, size);
+                        const hash = require('node:crypto').createHash('sha256').update(scene).digest('hex');
+                        if (hash !== process.env.BISMUTH_HOPPER_SHA256?.toLowerCase()) return 'Local rendering disabled: review hopper.py and configure BISMUTH_HOPPER_SHA256 for the approved bytes.';
+                        const exe = process.env.BISMUTH_BLENDER_EXE || '';
+                        if (process.platform !== 'win32' || !/^C:\\Program Files\\Blender Foundation\\Blender [0-9.]+\\blender\.exe$/i.test(exe) || fs.realpathSync(exe).toLowerCase() !== exe.toLowerCase()) return 'Set BISMUTH_BLENDER_EXE to the official Blender installation under C:\\Program Files\\Blender Foundation.';
+                        const work = fs.mkdtempSync(path.join(dir, 'render-'));
+                        try {
+                            const env = { SystemRoot: 'C:\\Windows', PATH: 'C:\\Windows\\System32', TEMP: work, TMP: work, USERPROFILE: work, APPDATA: work, LOCALAPPDATA: work, BLENDER_USER_RESOURCES: work };
+                            const args = ['-b', '--factory-startup', '--disable-autoexec', '-t', '2', '--python-exit-code', '1', '--python-expr', 'import sys; exec(compile(sys.stdin.buffer.read(), "hopper.py", "exec"), {"__name__":"__main__", "__file__":"hopper.py"})'];
+                            const error = await new Promise(resolve => {
+                                const child = require('node:child_process').execFile(exe, args, {
+                                    cwd: work, env, windowsHide: true, timeout: 300000, maxBuffer: 10 * 1024 * 1024
+                                }, err => resolve(err));
+                                child.stdin.on('error', () => {});
+                                child.stdin.end(scene);
                             });
-                            child.stdin.on('error', () => {});
-                            child.stdin.end(data.subarray(0, size));
-                        });
+                            if (error) return error.killed ? 'Blender stopped: time or log limit reached.' : 'Blender failed to render the approved scene.';
+                            const result = path.join(work, 'Bismuth.png');
+                            if (!fs.existsSync(result)) return 'Blender did not produce Bismuth.png.';
+                            const info = fs.lstatSync(result);
+                            if (!info.isFile() || info.nlink !== 1 || info.size > 10 * 1024 * 1024 || fs.realpathSync(result) !== path.join(root, path.relative(__dirname, result))) return 'Invalid or oversized render.';
+                            const png = fs.readFileSync(result);
+                            if (png.length < 45 || png.readUInt32BE(0) !== 0x89504e47 || png.readUInt32BE(4) !== 0x0d0a1a0a || png.readUInt32BE(png.length - 8) !== 0x49454e44) return 'No complete PNG returned.';
+                            const output = `Bismuth-${Date.now()}.png`;
+                            fs.writeFileSync(path.join(dir, output), png, { flag: 'wx' });
+                            return { exitCode: 0, lines: ['Rendered ' + output] };
+                        } finally {
+                            if (fs.realpathSync(work) === path.join(root, path.relative(__dirname, work))) fs.rmSync(work, { recursive: true, force: true });
+                        }
                     }
                     return { exitCode: 0, lines: [data.toString('utf8', 0, size)] };
                 } finally { fs.closeSync(fd); }
