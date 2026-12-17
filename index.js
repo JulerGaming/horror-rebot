@@ -4770,7 +4770,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
     let workStartedAt = null;
     let finishedSteps = 0;
     const progressLines = [];
-    const updateWorkingMessage = async (finished = false, running = "", screenshot = null) => {
+    const updateWorkingMessage = async (finished = false, running = "", screenshot = null, runningVerb = "Running") => {
         if (workStartedAt === null) { workStartedAt = Date.now(); }
         if (finished) {
             finishedSteps++;
@@ -4779,7 +4779,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
             }
         }
         const overflow = finishedSteps > 80 ? `\n-# ${finishedSteps - 80} additional steps finished.` : "";
-        const runningLine = running ? `\n-# Running ${running}` : "";
+        const runningLine = running ? `\n-# ${runningVerb} ${running}` : "";
         const content = (["Working", ...progressLines].map(line => typeof line === "object" ? line.commentary : `-# ${line}`).join("\n") + overflow).slice(0, 2000 - runningLine.length) + runningLine;
         const payload = { content, allowedMentions: { parse: [] } };
         // Discord permits ten attachments: keep the latest nine and append this
@@ -4938,7 +4938,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                 try { args = item.arguments ? JSON.parse(item.arguments) : {}; } catch { args = {}; }
 
                 if (item.name == "load_skill") {
-                    await updateWorkingMessage(`Loading ${args.id}`);
+                    await updateWorkingMessage(false, args.id, null, "Loading");
                 } else if (item.name == "use_skill") {
                     await updateWorkingMessage(false, args.id);
                 } else {
