@@ -3951,7 +3951,7 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                             try {
                                 try {
                                     view = require('./screenshot-gallery.js').openCommandView(message.author.id);
-                                    await updateWorkingMessage(false, `executeCmd ([Click here to see live logs](${view.url}))`);
+                                    await updateWorkingMessage(false, `executeCmd ([Click here to see live logs](<${view.url}>))`);
                                 } catch (viewerError) {
                                     if (args.liveOutput === true) throw viewerError;
                                     console.warn('Command viewer unavailable:', viewerError.message);
