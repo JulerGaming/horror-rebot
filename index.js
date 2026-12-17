@@ -3915,6 +3915,36 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
                 const name = read[1];
                 if (/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])\./i.test(name) || /^sandbox\.json$/i.test(name)) return 'Reserved filename.';
                 const file = path.join(dir, name);
+                if (draft) {
+                    const source = Buffer.from(draft[2], 'utf8');
+                    if (!draft[2].trim() || source.length > 32768) return 'Expected a nonempty script up to 32 KiB.';
+                    if (fs.existsSync(file)) return 'Choose a new filename.';
+                    const crypto = require('node:crypto');
+                    const hash = crypto.createHash('sha256').update(source).digest('hex');
+                    const key = crypto.randomUUID();
+                    const review = await message.author.send({
+                        content: `Review ${name} before saving. This does not authorize execution. SHA-256: ${hash}`,
+                        files: [{ attachment: source, name: name + '.txt' }],
+                        components: [{ type: 1, components: [
+                            { type: 2, style: 3, label: 'Save draft', custom_id: key },
+                            { type: 2, style: 4, label: 'Reject', custom_id: key + '-no' }
+                        ] }]
+                    });
+                    const choice = await review.awaitMessageComponent({ time: 120000,
+                        filter: i => i.user.id === message.author.id && [key, key + '-no'].includes(i.customId)
+                    }).catch(() => null);
+                    if (!choice) {
+                        await review.edit({ components: [] }).catch(() => {});
+                        return 'Review expired. Nothing saved.';
+                    }
+                    await choice.update({ components: [] });
+                    if (choice.customId !== key) return 'Draft rejected.';
+                    for (const folder of [path.dirname(dir), dir]) {
+                        if (fs.lstatSync(folder).isSymbolicLink() || fs.realpathSync(folder) !== path.join(root, path.relative(__dirname, folder))) return 'Unexpected sandbox directory.';
+                    }
+                    fs.writeFileSync(file, source, { flag: 'wx' });
+                    return `Saved ${name}. SHA-256: ${hash}. Not approved for execution.`;
+                }
                 const before = fs.lstatSync(file, { bigint: true });
                 if (!before.isFile() || before.nlink !== 1n || fs.realpathSync(file) !== path.join(root, path.relative(__dirname, file))) return 'Expected a regular sandbox file, not a link.';
                 const fd = fs.openSync(file, 'r');
