@@ -4941,6 +4941,8 @@ Return exactly YES only if all effects are clear and permitted. Otherwise return
                     await updateWorkingMessage(false, args.id, null, "Loading");
                 } else if (item.name == "use_skill") {
                     await updateWorkingMessage(false, args.id);
+                } else if (item.name == "executeCmd") {
+                    await updateWorkingMessage(false, `\`${args.cmd}\``, null, "Executing");
                 } else {
                     await updateWorkingMessage(false, item.name);
                 }
