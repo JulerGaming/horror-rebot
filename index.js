@@ -3923,21 +3923,17 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
                     const size = fs.readSync(fd, data, 0, data.length, 0);
                     if (size > 32768 || data.subarray(0, size).includes(0)) return 'Only text files up to 32 KiB are supported.';
                     if (cmd === 'blender hopper.py' && message.author.id === '804839205309382676') {
-                        // Trusted local Linux image: Blender, /bin/sh and GNU timeout. No host mounts.
-                        const image = process.env.BISMUTH_BLENDER_IMAGE;
-                        if (!/^sha256:[a-f0-9]{64}$/.test(image || '')) return 'Set BISMUTH_BLENDER_IMAGE to the full trusted local Docker image ID (sha256:...).';
-                        const docker = 'C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe';
-                        const args = ['run', '--rm', '-i', '--pull=never', '--name=bismuth-hopper-render',
-                            '--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
-                            '--user=65534:65534', '--memory=3g', '--memory-swap=3g', '--cpus=2', '--pids-limit=128',
-                            '--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=512m,mode=1777', '-w', '/tmp', '-e', 'HOME=/tmp',
-                            '--entrypoint=/bin/sh', image, '-ec',
-                            'cat > scene.py; timeout -k 5s 300s blender -b --factory-startup --disable-autoexec -t 2 --python-exit-code 1 -P scene.py >&2; test -f Bismuth.png; cat Bismuth.png'];
+                        // Admin-managed disposable Linux VM: restrict egress and resources at the hypervisor.
+                        if (process.env.BISMUTH_BLENDER_VM !== 'enabled') return 'Configure the bismuth-render-vm SSH alias and pin its host key before enabling BISMUTH_BLENDER_VM.';
+                        const ssh = 'C:\\Windows\\System32\\OpenSSH\\ssh.exe';
+                        const args = ['-T', '-a', '-x', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+                            '-o', 'ClearAllForwardings=yes', '-o', 'ConnectTimeout=10', 'bismuth-render-vm',
+                            `set -eu; umask 077; work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT; cd "$work"; export HOME="$work" TMPDIR="$work"; cat > scene.py; timeout -k 5s 300s blender -b --factory-startup --disable-autoexec -t 2 --python-exit-code 1 -P scene.py >&2; test -f Bismuth.png; cat Bismuth.png`];
                         return await new Promise(resolve => {
-                            const child = require('node:child_process').execFile(docker, args, {
+                            const child = require('node:child_process').execFile(ssh, args, {
                                 windowsHide: true, timeout: 330000, encoding: 'buffer', maxBuffer: 10 * 1024 * 1024
                             }, (err, png) => {
-                                if (err) return resolve(err.code === 'ENOENT' ? 'Docker Desktop CLI not found.' : 'Isolated render failed. Check Docker Linux engine, local image, scene and 300s limit.');
+                                if (err) return resolve(err.code === 'ENOENT' ? 'Windows OpenSSH client not found.' : 'Render failed. Check the SSH alias, pinned host key, VM, Blender and 300s limit.');
                                 if (!png || png.length < 45 || png.readUInt32BE(0) !== 0x89504e47 || png.readUInt32BE(4) !== 0x0d0a1a0a || png.readUInt32BE(png.length - 8) !== 0x49454e44) return resolve('No complete PNG returned.');
                                 try {
                                     if (fs.realpathSync(dir) !== path.join(root, path.relative(__dirname, dir))) return resolve('Sandbox changed.');
