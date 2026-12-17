@@ -3898,21 +3898,34 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
             const flagged = await checkCommandContent(cmd);
             if (flagged !== false) return flagged === true ? 'Command blocked by content moderation.' : 'Command moderation unavailable; nothing was run.';
 
-            // The host shell has no OS sandbox. Review the entire command before execution.
-            const reviewCommand = async (input, mode) => {
-                const response = await openai.chat.completions.create({
-                    model: 'gpt-6-astra',
-                    messages: [{
-                        role: 'system',
-                        content: `Check if the following command escapes the sandbox directory ${dir}.`
-                    }, { role: 'user', content: input }],
-                    max_completion_tokens: 1024
-                });
-                const choice = response.choices?.[0];
-                return choice?.finish_reason === 'stop' && choice.message?.content?.trim() === 'YES';
-            };
+            // Authorize operations in code, never by asking a model to approve shell text.
+            const list = /^dir(?: \/b)?$/i.test(cmd);
+            const read = /^type ([a-z0-9_][a-z0-9_.-]{0,119}\.(?:txt|py|js|json|csv|md|log))$/i.exec(cmd);
+            if (!list && !read) return 'Unsupported command. Allowed: dir, dir /b, type filename.ext (root text files only). Host shell and renderers disabled.';
+            try {
+                const root = fs.realpathSync(__dirname);
+                for (const folder of [path.dirname(dir), dir]) {
+                    if (fs.lstatSync(folder).isSymbolicLink() || fs.realpathSync(folder) !== path.join(root, path.relative(__dirname, folder))) return 'Unexpected sandbox directory.';
+                }
+                if (list) return { exitCode: 0, lines: [fs.readdirSync(dir).slice(0, 500).join('\n').slice(0, 32768)] };
+                const name = read[1];
+                if (/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])\./i.test(name) || /^sandbox\.json$/i.test(name)) return 'Reserved filename.';
+                const file = path.join(dir, name);
+                const before = fs.lstatSync(file, { bigint: true });
+                if (!before.isFile() || before.nlink !== 1n || fs.realpathSync(file) !== path.join(root, path.relative(__dirname, file))) return 'Expected a regular sandbox file, not a link.';
+                const fd = fs.openSync(file, 'r');
+                try {
+                    const stat = fs.fstatSync(fd, { bigint: true });
+                    if (!stat.isFile() || stat.dev !== before.dev || stat.ino !== before.ino || stat.nlink !== 1n) return 'File changed during validation.';
+                    const data = Buffer.alloc(32769);
+                    const size = fs.readSync(fd, data, 0, data.length, 0);
+                    if (size > 32768 || data.subarray(0, size).includes(0)) return 'Only text files up to 32 KiB are supported.';
+                    return { exitCode: 0, lines: [data.toString('utf8', 0, size)] };
+                } finally { fs.closeSync(fd); }
+            } catch { return 'Sandbox or file unavailable.'; }
 
-            if (await reviewCommand(cmd, 'Windows cmd.exe command')) {
+            // Legacy host execution is disabled pending an isolated runner.
+            if (false) {
                 try {
                     const result = await new Promise((resolve, reject) => {
                         const sbFolder = dir;
