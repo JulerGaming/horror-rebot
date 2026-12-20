@@ -299,6 +299,43 @@ const PASS = process.env.PASS;
 
 const screenshotGallery = require('./screenshot-gallery')(app, path.join(__dirname, 'screenshot-gallery-data'));
 
+// Public, fixed demo only. No form, submission endpoint, or authentication state.
+const maskedDemoPath = '/masked-input-demo';
+app.get(maskedDemoPath, (_req, res) => {
+    const nonce = require('node:crypto').randomBytes(18).toString('base64');
+    res.set({
+        'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'`,
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+        'X-Robots-Tag': 'noindex'
+    }).type('html').send(`<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Masked input demo · Bismuth Assistant</title>
+<style nonce="${nonce}">
+body{margin:0;background:#121522;color:#f5f5ff;font:1rem/1.55 system-ui;display:grid;min-height:100svh;place-items:center}
+main{max-width:24rem;padding:2rem}small,strong{color:#9de8dc}h1{line-height:1.15}
+input,button{box-sizing:border-box;font:inherit;border-radius:.6rem;padding:.7rem;width:100%;margin:.4rem 0}
+input{background:#22273c;border:1px solid #858ba8;color:white}button{background:#9de8dc;color:#121522;border:0;cursor:pointer;font-weight:700}
+</style>
+<main><small>BISMUTH ASSISTANT / DEMO</small><h1>Try masked input</h1>
+<p>This is not a login. Never enter a real password. The sample is checked only in this tab.</p>
+<label for="sample">Type the sample word <strong>Paintball</strong></label>
+<input id="sample" type="password" autocomplete="off" maxlength="9" spellcheck="false">
+<button type="button" id="check">Check sample</button><p role="status" id="result"></p></main>
+<script nonce="${nonce}">
+const field = document.getElementById('sample');
+function check() {
+    const matches = field.value === 'Paintball';
+    field.value = '';
+    document.getElementById('result').textContent = matches ? 'Sample matched. Demo complete!' : 'Try again with Paintball.';
+    field.focus();
+}
+document.getElementById('check').addEventListener('click', check);
+field.addEventListener('keydown', e => { if (e.key === 'Enter') check(); });
+window.addEventListener('pagehide', () => { field.value = ''; });
+</script></html>`);
+});
+
 app.use((req, res, next) => {
     const auth = req.headers.authorization;
 
@@ -4602,7 +4639,26 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
         }
     };
 
+    serverFunctionHandlers.show_masked_input_demo = async (_args, { message }) => {
+        const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+        const button = new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Try masked input')
+            .setURL(`https://assistant.bismuthrr.net${maskedDemoPath}?utm_source=bismuth-assistant`);
+        await message.reply({
+            content: 'Masked input demo only. Use the sample **Paintball**, never a real password. Nothing you type is sent to the bot.',
+            components: [new ActionRowBuilder().addComponents(button)],
+            allowedMentions: { parse: [], repliedUser: false }
+        });
+        return { status: 'link_sent', receivesAnswer: false };
+    };
+
     const tools = [
+        {
+            type: 'function',
+            name: 'show_masked_input_demo',
+            description: 'When the sender requests a password input question or masked field demo, send a fixed web demo link instead of asking for credentials. Only the public sample Paintball is checked locally. No answer is returned; this cannot sign anyone in or verify identity.',
+            strict: true,
+            parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
+        },
         {
             type: 'function',
             name: 'verify_discord_identity',
