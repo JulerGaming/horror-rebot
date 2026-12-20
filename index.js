@@ -4456,7 +4456,75 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
         }
     };
 
+    serverFunctionHandlers.ask_user = async ({ question, options, targetUserId }, { message }) => {
+        const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, MessageFlags } = require('discord.js');
+        const target = targetUserId ?? message.author.id;
+        if (target !== message.author.id && (!message.guild || !message.mentions?.users?.has(target) || message.mentions.users.get(target).bot)) {
+            throw new Error('Only the sender or a person explicitly mentioned in this server message can answer.');
+        }
+        if (typeof question !== 'string' || !question.trim() || question.length > 1750) {
+            throw new Error('Provide a question of 1–1750 characters.');
+        }
+        if (options != null && !Array.isArray(options)) throw new Error('Expected an array of choices.');
+        const labels = options?.length ? options.map(s => typeof s === 'string' ? s.trim() : '') : ['Yes', 'No'];
+        if (labels.length < 2 || labels.length > 5 || labels.some(s => !s || s.length > 80) ||
+            new Set(labels.map(s => s.toLowerCase())).size !== labels.length) {
+            throw new Error('Provide 2–5 distinct button labels, each 1–80 characters.');
+        }
+        const yesNo = labels.length === 2 && labels[0] === 'Yes' && labels[1] === 'No';
+        const ids = labels.map((_, i) => `question:${message.id}:${i}`);
+        const buttons = labels.map((label, i) => new ButtonBuilder().setCustomId(ids[i]).setLabel(label)
+            .setStyle(yesNo ? (i === 0 ? ButtonStyle.Success : ButtonStyle.Danger) : ButtonStyle.Primary));
+        const row = new ActionRowBuilder().addComponents(...buttons);
+        const content = `<@${target}> ${question.trim()}`;
+        const allowedMentions = { parse: [], repliedUser: false };
+        const prompt = await message.reply({ content, components: [row], allowedMentions });
+        let choice = -1;
+        let status = 'cancelled';
+        try {
+            const click = await prompt.awaitMessageComponent({
+                componentType: ComponentType.Button,
+                time: 120_000,
+                filter: interaction => {
+                    if (!ids.includes(interaction.customId)) return false;
+                    if (interaction.user.id === target) return true;
+                    void interaction.reply({ content: 'This question is for someone else. Only they can answer.',
+                        flags: MessageFlags.Ephemeral }).catch(() => {});
+                    return false;
+                },
+            });
+            await click.deferUpdate();
+            choice = ids.indexOf(click.customId);
+            status = 'answered';
+        } catch (err) {
+            if (err.code !== 'InteractionCollectorError') throw err;
+            status = err.reason === 'time' || /reason: time/i.test(err.message) ? 'expired' : 'cancelled';
+        } finally {
+            buttons.forEach((button, i) => button.setDisabled(true).setStyle(
+                i === choice ? ButtonStyle.Primary : ButtonStyle.Secondary));
+            await prompt.edit({ content: `${content}\n-# Question ${status}.`, components: [row], allowedMentions })
+                .catch(err => console.warn('Could not close question:', err.message));
+        }
+        return { status, targetUserId: target, answer: labels[choice] ?? null };
+    };
+
     const tools = [
+        {
+            type: 'function',
+            name: 'ask_user',
+            description: 'Ask a short question with Discord buttons in the current chat and wait up to two minutes. Use for clarifications or choices. Only an answered result counts. A choice never grants permissions or replaces required approvals.',
+            strict: true,
+            parameters: {
+                type: 'object',
+                properties: {
+                    question: { type: 'string', description: 'Question text, 1–1750 characters.' },
+                    options: { type: ['array', 'null'], items: { type: 'string' }, description: 'Null for Yes/No, or 2–5 distinct labels of up to 80 characters.' },
+                    targetUserId: { type: ['string', 'null'], description: 'Use null for the sender. Only specify another explicitly mentioned human ID if asked to question them in this server channel.' },
+                },
+                required: ['question', 'options', 'targetUserId'],
+                additionalProperties: false,
+            },
+        },
         ...skillTools,
         {
             type: "function",
