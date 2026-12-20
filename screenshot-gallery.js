@@ -93,10 +93,33 @@ module.exports = function createScreenshotGallery(app, directory) {
             return null;
         }
     }
+    // Identity checks use fresh Discord OAuth, not an existing gallery session.
+    const checks = new Map();
+    module.exports.openIdentityCheck = ownerId => {
+        if (!ownerId || checks.size >= 100 || !process.env.DISCORD_CLIENT_SECRET || !(process.env.DISCORD_CLIENT_ID || process.env.BOT_ID)) {
+            throw new Error('Discord verification unavailable.');
+        }
+        const token = `verify-${randomBytes(24).toString('hex')}`;
+        const expiresAt = Date.now() + 120_000;
+        let resolve;
+        const result = new Promise(done => { resolve = done; });
+        const finish = status => {
+            if (!checks.delete(token)) return;
+            clearTimeout(timer);
+            resolve(status);
+        };
+        const timer = setTimeout(() => finish('expired'), 120_000);
+        timer.unref();
+        checks.set(token, { ownerId, expiresAt, finish });
+        return { url: `${origin}/verify/${token}?utm_source=bismuth-assistant`, result, cancel: () => finish('cancelled') };
+    };
     // Discord authentication is separate from the admin UI's shared Basic login.
-    app.get('/page-screenshots-login/:token', async (req, res) => {
+    app.get(['/page-screenshots-login/:token', '/verify/:token'], async (req, res) => {
         headers(res);
-        if (!await read(req.params.token)) return res.sendStatus(404);
+        if (req.path.startsWith('/verify/')) {
+            const check = checks.get(req.params.token);
+            if (!check || check.expiresAt <= Date.now()) return res.status(410).send('Verification link expired or already used.');
+        } else if (!await read(req.params.token)) return res.sendStatus(404);
         const clientId = process.env.DISCORD_CLIENT_ID || process.env.BOT_ID;
         if (!clientId || !process.env.DISCORD_CLIENT_SECRET) {
             return res.status(503).send('Discord sign-in is not configured. Please contact the bot owner.');
@@ -137,6 +160,13 @@ module.exports = function createScreenshotGallery(app, directory) {
             });
             if (!userResponse.ok) throw new Error('Discord identity lookup failed');
             const user = await userResponse.json();
+            if (login.token.startsWith('verify-')) {
+                const check = checks.get(login.token);
+                if (!check || check.expiresAt <= Date.now()) return res.status(410).send('Verification link expired or already used.');
+                if (user.id !== check.ownerId) return res.status(403).send('Wrong Discord account. Reopen the link with the account that requested verification.');
+                check.finish('verified');
+                return res.type('text/plain').send('Bismuth Assistant: Discord identity verified. You can close this tab and return to Discord.');
+            }
             const gallery = await read(login.token);
             if (!gallery) return res.sendStatus(404);
             if (!gallery.ownerId || user.id !== gallery.ownerId) {

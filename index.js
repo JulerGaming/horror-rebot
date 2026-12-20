@@ -4578,7 +4578,38 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
         return { status, targetUserId: target, answer: labels[choice] ?? null };
     };
 
+    serverFunctionHandlers.verify_discord_identity = async (_, { message }) => {
+        const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+        const check = require('./screenshot-gallery').openIdentityCheck(message.author.id);
+        let prompt;
+        try {
+            const button = new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(check.url).setLabel('Verify with Discord');
+            const payload = {
+                content: 'Verify your Discord identity for Bismuth Assistant. This one-time link expires in 2 minutes. Sign in only on discord.com. Never send your password or login codes in chat.',
+                components: [new ActionRowBuilder().addComponents(button)],
+                allowedMentions: { parse: [], repliedUser: false },
+            };
+            try {
+                prompt = await message.author.send(payload);
+            } catch {
+                return { status: 'dm_unavailable' };
+            }
+            if (message.guild) await message.reply({ content: 'Check your DMs for the Discord verification button.', allowedMentions: payload.allowedMentions }).catch(() => {});
+            return { status: await check.result };
+        } finally {
+            check.cancel();
+            if (prompt) await prompt.delete().catch(() => prompt.edit({ content: 'Verification closed.', components: [] }).catch(() => {}));
+        }
+    };
+
     const tools = [
+        {
+            type: 'function',
+            name: 'verify_discord_identity',
+            description: 'When the sender explicitly asks to verify their Discord identity or sign in to Discord with Bismuth Assistant, DM them a one-time OAuth button instead of asking for passwords or codes. Wait up to 2 minutes. Only verified confirms identity; this never grants permissions or approves actions.',
+            strict: true,
+            parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
+        },
         {
             type: 'function',
             name: 'ask_user',
