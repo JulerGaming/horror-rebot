@@ -298,6 +298,7 @@ const USER = process.env.USER;
 const PASS = process.env.PASS;
 
 const screenshotGallery = require('./screenshot-gallery')(app, path.join(__dirname, 'screenshot-gallery-data'));
+const bismuthAccountCheck = require('./bismuth-account-check')(app);
 
 // Public, fixed demo only. No form, submission endpoint, or authentication state.
 const maskedDemoPath = '/masked-input-demo';
@@ -4651,7 +4652,39 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
         return { status: 'link_sent', receivesAnswer: false };
     };
 
+    // An explicit, private, single-task link check. No tokens or account data in tool results.
+    serverFunctionHandlers.check_bismuth_account_link = async (_, { message }) => {
+        if (!bismuthAccountCheck.ready) return { status: 'bismuth_oauth_not_configured' };
+        if (!message?.author?.id || message.author.bot || message.webhookId) return { status: 'unavailable' };
+        let task, prompt;
+        try {
+            const identity = await serverFunctionHandlers.verify_discord_identity({}, { message });
+            if (identity.status !== 'verified') return { status: 'discord_' + identity.status };
+            task = bismuthAccountCheck.begin(message.author.id);
+            if (!task) return { status: 'busy' };
+            const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+            const button = new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(task.url).setLabel('Check Bismuth account link');
+            prompt = await message.author.send({
+                content: 'Authorize one read-only check that your Bismuth account is linked to this Discord account. Open on phone or PC within 2 minutes. Do not share this link. No access to other tasks is granted.',
+                components: [new ActionRowBuilder().addComponents(button)], allowedMentions: { parse: [] },
+            });
+            return { status: await task.result };
+        } catch {
+            return { status: 'unavailable' };
+        } finally {
+            task?.cancel();
+            if (prompt) await prompt.delete().catch(() => prompt.edit({ content: 'Account check closed.', components: [] }).catch(() => {}));
+        }
+    };
+
     const tools = [
+        {
+            type: 'function',
+            name: 'check_bismuth_account_link',
+            description: 'Only on the sender’s explicit request to check their own Bismuth account link, DM Discord verification then a Bismuth OAuth authorization button (2 minutes each). Only linked confirms a matching account. No reusable session, permissions or action approvals. Never ask for passwords, codes or tokens. If not configured, report that instead of retrying.',
+            strict: true,
+            parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
+        },
         {
             type: 'function',
             name: 'show_masked_input_demo',
