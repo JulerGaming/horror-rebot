@@ -4500,10 +4500,22 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
             if (err.code !== 'InteractionCollectorError') throw err;
             status = err.reason === 'time' || /reason: time/i.test(err.message) ? 'expired' : 'cancelled';
         } finally {
-            buttons.forEach((button, i) => button.setDisabled(true).setStyle(
-                i === choice ? ButtonStyle.Primary : ButtonStyle.Secondary));
-            await prompt.edit({ content: `${content}\n-# Question ${status}.`, components: [row], allowedMentions })
-                .catch(err => console.warn('Could not close question:', err.message));
+            let deleted = false;
+            if (status === 'answered') {
+                try {
+                    await prompt.delete();
+                    deleted = true;
+                } catch (err) {
+                    if (err.code === 10008) deleted = true; // Already gone.
+                    else console.warn('Could not delete answered question:', err.message);
+                }
+            }
+            if (!deleted) {
+                buttons.forEach((button, i) => button.setDisabled(true).setStyle(
+                    i === choice ? ButtonStyle.Primary : ButtonStyle.Secondary));
+                await prompt.edit({ content: `${content}\n-# Question ${status}.`, components: [row], allowedMentions })
+                    .catch(err => console.warn('Could not close question:', err.message));
+            }
         }
         return { status, targetUserId: target, answer: labels[choice] ?? null };
     };
