@@ -1771,8 +1771,10 @@ function sanitizeForTTS(text) {
         .replace(/[\*\_\`]/g, "")
         .replace(/<[^>]+>/g, "")
         .replace(/\s{2,}/g, " ")
+        .replace(/#/g, "")
+        .replace(/\*/g, "")
         .trim();
-        
+
     return out;
 }
 
