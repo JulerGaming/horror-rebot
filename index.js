@@ -1757,27 +1757,22 @@ async function speakText(text) {
 function sanitizeForTTS(text) {
     if (!text) return "";
     let out = String(text);
-    // Remove fenced code blocks
-    out = out.replace(/```[\s\S]*?```/g, " ");
-    // Remove inline code
-    out = out.replace(/`[^`]*`/g, " ");
-    // Replace images ![alt](url) with alt text
-    out = out.replace(/!\[([^\]]*)\]\([^\)]*\)/g, "$1");
-    // Replace links [text](url) with text
-    out = out.replace(/\[([^\]]+)\]\([^\)]+\)/g, "$1");
-    // Remove blockquote and heading markers
-    out = out.replace(/^>+/gm, " ");
-    out = out.replace(/^#{1,6}\s*/gm, " ");
-    // Unwrap bold/italic/strike markers
-    out = out.replace(/(\*\*|__)(.*?)\1/g, "$2");
-    out = out.replace(/(\*|_)(.*?)\1/g, "$2");
-    out = out.replace(/~~(.*?)~~/g, "$1");
-    // Remove any remaining markdown punctuation that isn't emoji
-    out = out.replace(/[\*\_\`]/g, "");
-    // Strip HTML tags
-    out = out.replace(/<[^>]+>/g, "");
-    // Collapse whitespace
-    out = out.replace(/\s{2,}/g, " ").trim();
+
+    out = out
+        .replace(/```[\s\S]*?```/g, " ")
+        .replace(/`[^`]*`/g, " ")
+        .replace(/!\[([^\]]*)\]\([^\)]*\)/g, "$1")
+        .replace(/\[([^\]]+)\]\([^\)]+\)/g, "$1")
+        .replace(/^>+/gm, " ")
+        .replace(/^#{1,6}\s*/gm, " ")
+        .replace(/(\*\*|__)(.*?)\1/g, "$2")
+        .replace(/(\*|_)(.*?)\1/g, "$2")
+        .replace(/~~(.*?)~~/g, "$1")
+        .replace(/[\*\_\`]/g, "")
+        .replace(/<[^>]+>/g, "")
+        .replace(/\s{2,}/g, " ")
+        .trim();
+        
     return out;
 }
 
