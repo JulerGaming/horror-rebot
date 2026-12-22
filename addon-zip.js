@@ -34,52 +34,6 @@ function zip(entries) {
     return Buffer.concat([...body, ...directory, end]);
 }
 
-function grin() {
-    const canvas = require('canvas').createCanvas(512, 512);
-    const ctx = canvas.getContext('2d');
-    function oval(x, y, w, h, color) {
-        ctx.beginPath();
-        ctx.ellipse(x, y, w, h, 0, 0, Math.PI * 2);
-        ctx.fillStyle = color;
-        ctx.fill();
-    }
-    const shade = ctx.createRadialGradient(210, 154, 20, 256, 250, 248);
-    shade.addColorStop(0, '#312637');
-    shade.addColorStop(0.88, '#050308');
-    shade.addColorStop(1, '#642637');
-    oval(256, 256, 222, 246, shade);
-    for (const x of [162, 350]) {
-        const y = x === 162 ? 172 : 159;
-        oval(x, y, 59, 67, '#090409');
-        oval(x, y, 47, 53, '#fff4d9');
-        oval(x, y, 42, 48, '#0a0509');
-        ctx.shadowBlur = 25;
-        ctx.shadowColor = '#ff0033';
-        oval(x, y, 12, 20, '#ff1235');
-        ctx.shadowBlur = 0;
-        oval(x - 2, y - 4, 4, 8, '#fff');
-    }
-    ctx.beginPath();
-    ctx.moveTo(67, 232);
-    ctx.bezierCurveTo(151, 348, 351, 352, 445, 219);
-    ctx.bezierCurveTo(391, 514, 132, 526, 67, 232);
-    ctx.closePath();
-    ctx.fillStyle = '#fff1d2';
-    ctx.fill();
-    ctx.clip();
-    ctx.strokeStyle = '#180710';
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    for (let i = -8; i <= 8; i++) {
-        ctx.moveTo(256 + i * 20, 220);
-        ctx.lineTo(256 + i * 28, 460);
-    }
-    ctx.moveTo(67, 232);
-    ctx.bezierCurveTo(138, 432, 374, 428, 445, 219);
-    ctx.stroke();
-    return canvas.toBuffer('image/png');
-}
-
 function sound(hit) {
     const rate = 22050, count = rate * (hit ? 1 : 6);
     const wav = Buffer.alloc(44 + count * 2);
@@ -106,4 +60,4 @@ function sound(hit) {
     return wav;
 }
 
-module.exports = { zip, grin, sound };
+module.exports = { zip, sound };
