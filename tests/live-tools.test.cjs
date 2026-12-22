@@ -111,6 +111,7 @@ test('the real chat setup supplies the live prompt, owner-bound tools and group 
         readModelChoice() {}, readReasoningEffort() {},
         skillTools: [{ type: 'function', name: 'list_skills' }],
         skillHandlers: owner => ({ list_skills: () => [{ owner }] }),
+        ...require('../native-renderer'),
         package: { name: 'test-bot' },
         __dirname: path.dirname(__dirname), path,
         fs: {
@@ -164,6 +165,21 @@ test('the real chat setup supplies the live prompt, owner-bound tools and group 
     assert.ok(!group.tools.some(tool => tool.name === 'ban_member'));
     assert.ok(group.tools.some(tool => tool.name === 'view_webpage'));
     assert.ok(group.tools.some(tool => tool.name === 'generateImage'));
+    for (const context of [individual, group]) {
+        assert.ok(context.tools.some(tool => tool.name === 'render_canvas'));
+        assert.ok(context.tools.some(tool => tool.name === 'render_sound'));
+        const deliveries = [];
+        // The real handler and existing live attachment delivery run together below.
+        const renderMessage = message();
+        renderMessage.reply = async payload => { deliveries.push(payload); return { edit: async () => {} }; };
+        const renderContext = await run(renderMessage, { prepareLiveTools: true, groupCall: context === group });
+        const result = JSON.parse(await renderContext.executeTool('render_sound', {
+            name: 'beep', spec_json: '{"duration":0.1,"notes":[{"duration":0.1}]}',
+        }));
+        assert.equal(result.ok, true);
+        assert.equal(deliveries.find(payload => payload.files)?.files[0].name, 'beep.wav');
+        await renderContext.close();
+    }
     assert.deepEqual(JSON.parse(await group.executeTool('list_skills', {})), [{ owner: '123' }]);
     await assert.rejects(group.executeTool('ban_member', {}), /unavailable/);
     await assert.rejects(group.executeTool('view_webpage', { action: 'read' }), /Mock page reached/);

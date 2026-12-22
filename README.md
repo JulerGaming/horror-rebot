@@ -1,6 +1,6 @@
 # Bismuth Assistant
 
-A multifunctional Discord bot created by JulerGT for the Horror Remake server, offering fun commands, utility functions, and voice channel interactions.
+A multifunctional Discord bot created by JulerGT for the Bismuth server, offering fun commands, utility functions, and voice channel interactions.
 
 ## Description
 
