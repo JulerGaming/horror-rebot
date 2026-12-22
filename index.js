@@ -2,6 +2,7 @@ const express = require("express");
 const app = express();
 const { OpenAI: OpenAIClient } = require("openai");
 const { skillTools, skillHandlers } = require("./custom-skills");
+const { renderTools, renderHandlers } = require("./native-renderer");
 const {
     readPreference, savePreference, handleReasoningEffort, readReasoningEffort, reasoningForModel,
 } = require("./model-preferences");
@@ -2622,6 +2623,10 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
     };
     const serverFunctionHandlers = {
         ...skillHandlers(message.author.id),
+        ...renderHandlers(file => {
+            if (files.length >= 10) throw new Error('Reply attachment limit reached');
+            files.push(file);
+        }),
         do_nothing: async () => {
             console.log("AI ran do_nothing");
             console.log("[ServerFunction] do_nothing called by", message?.author?.tag || message?.author?.id || "unknown");
@@ -5000,6 +5005,7 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
             },
         },
         ...skillTools,
+        ...renderTools,
         {
             type: "function",
             name: "extract_pdf_text",
@@ -5478,7 +5484,7 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
     // are additionally scoped to the authenticated speaker's own Discord ID.
     const groupTools = new Set(['do_nothing', 'package', 'view_user_info', 'whois_domain_lookup',
         'read_server_code_lines', 'list_server_files', 'search_server_code', 'view_webpage', 'generateImage',
-        ...skillTools.map(tool => tool.name)]);
+        ...skillTools.map(tool => tool.name), ...renderTools.map(tool => tool.name)]);
     const liveToolDefinitions = groupCall ? tools.filter(tool => groupTools.has(tool.name)) : tools;
     let liveToolsExecuted = false;
     const executeLiveTool = async (name, args) => {
