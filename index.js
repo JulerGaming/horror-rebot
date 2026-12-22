@@ -4893,7 +4893,76 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
         }
     };
 
+    serverFunctionHandlers.build_addon_zip = async ({ folder, entries }) => {
+        if (files.length >= 10) return 'Reply attachment limit reached.';
+        const reserved = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
+        if (typeof folder !== 'string' || !/^[a-z0-9_-]{1,64}$/i.test(folder) || reserved.test(folder) ||
+            !Array.isArray(entries) || !entries.length || entries.length > 32) return 'Use a safe folder name and 1-32 entries.';
+        const { zip, grin, sound } = require('./addon-zip.js');
+        const result = [], seen = new Set(), presets = new Map();
+        let total = 22; // End of central directory
+        for (const entry of entries) {
+            const { name, data } = entry || {};
+            if (typeof name !== 'string' || !/^[a-z0-9_-]{1,80}\.(json|lua|txt|png|wav)$/i.test(name) ||
+                reserved.test(name.split('.')[0]) || seen.has(name.toLowerCase()) || typeof data !== 'string' || !data.length) {
+                return 'Use unique, plain filenames with nonempty content.';
+            }
+            seen.add(name.toLowerCase());
+            const ext = name.split('.')[1].toLowerCase();
+            let bytes;
+            if ((ext === 'png' && data === '@grin') || (ext === 'wav' && ['@chase', '@kill'].includes(data))) {
+                if (!presets.has(data)) presets.set(data, data === '@grin' ? grin() : sound(data === '@kill'));
+                bytes = presets.get(data);
+            } else if (ext === 'png' || ext === 'wav') {
+                if (data.length > 14000000) return 'Media too large.';
+                bytes = Buffer.from(data, 'base64');
+                const signatureOK = ext === 'png'
+                    ? bytes.length >= 33 && bytes.toString('hex', 0, 8) === '89504e470d0a1a0a'
+                    : bytes.length >= 44 && bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WAVE';
+                if (!signatureOK || bytes.toString('base64') !== data) return `Invalid media encoding or header: ${name}`;
+            } else {
+                if (Buffer.byteLength(data) > 1048576 || data.includes('\0')) return 'Text must be at most 1 MiB per entry with no NUL.';
+                if (ext === 'json') {
+                    try { JSON.parse(data); } catch { return `Invalid JSON: ${name}`; }
+                }
+                bytes = Buffer.from(data);
+            }
+            const entryPath = `${folder}/${name}`;
+            total += 76 + 2 * entryPath.length + bytes.length;
+            if (total > 10485760) return 'Archive exceeds 10 MiB.';
+            result.push([entryPath, bytes]);
+        }
+        const attachment = zip(result);
+        if (attachment.length !== total) return 'Archive size mismatch.';
+        files.push({ attachment, name: `${folder}.zip` });
+        return `Queued ${folder}.zip with ${result.length} files (${total} bytes) for this reply.`;
+    };
+
     const tools = [
+        {
+            type: 'function',
+            name: 'build_addon_zip',
+            description: 'Only when the sender requests an archive, queue a ZIP visible to everyone reading this reply. 1-32 files in one folder, 10 MiB total. No disk or shell access. Never include secrets.',
+            strict: true,
+            parameters: {
+                type: 'object',
+                properties: {
+                    folder: { type: 'string', description: 'Archive and folder name without extension, e.g. grin_nextbot. ASCII letters, digits, underscores or hyphens.' },
+                    entries: {
+                        type: 'array',
+                        items: {
+                            type: 'object',
+                            properties: {
+                                name: { type: 'string', description: 'Simple basename and one extension: json, lua, txt, png or wav.' },
+                                data: { type: 'string', description: 'Literal UTF-8 text for JSON/Lua/TXT. For PNG use @grin for the transparent GRIN face; for WAV use @chase for a 6s loop or @kill for a 1s screech. Alternatively use raw base64 of an available PNG or WAV.' },
+                            },
+                            required: ['name', 'data'], additionalProperties: false,
+                        },
+                    },
+                },
+                required: ['folder', 'entries'], additionalProperties: false,
+            },
+        },
         {
             type: 'function',
             name: 'check_bismuth_account_link',
