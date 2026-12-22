@@ -287,7 +287,7 @@ function saveChatMemory() {
     if (!chatMemoryWritable) return;
     try {
         fs.writeFileSync(chatMemoryPath + ".tmp",
-            JSON.stringify(Object.fromEntries(chatMemory)), { mode: 0o600 });
+            JSON.stringify(Object.fromEntries(chatMemory), null, 4), { mode: 0o600 });
         fs.renameSync(chatMemoryPath + ".tmp", chatMemoryPath);
     } catch (err) {
         console.error("Failed to save chat memory:", err.code || "unknown error");
@@ -4043,14 +4043,25 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
                                 child.stdin.end(scene);
                             });
                             if (error) return error.killed ? 'Blender stopped: time or log limit reached.' : 'Blender failed to render the approved scene.';
-                            const renders = fs.readdirSync(work).filter(f => /\.(png|mp4)$/i.test(f));
-                            if (renders.length !== 1) return 'Expected one PNG or MP4 in the render working directory.';
+                            const allowZip = message.author.id === '804839205309382676';
+                            const renders = fs.readdirSync(work).filter(f => /\.(png|mp4)$/i.test(f) || (allowZip && /\.zip$/i.test(f)));
+                            if (renders.length !== 1) return allowZip ? 'Expected one PNG, MP4 or ZIP in the render working directory.' : 'Expected one PNG or MP4 in the render working directory.';
                             const result = path.join(work, renders[0]);
                             const ext = path.extname(result).toLowerCase();
                             const info = fs.lstatSync(result);
                             if (!info.isFile() || info.nlink !== 1 || info.size > 10 * 1024 * 1024 || fs.realpathSync(result) !== path.join(root, path.relative(__dirname, result))) return 'Invalid or oversized render.';
                             const media = fs.readFileSync(result);
-                            if (ext === '.png') {
+                            if (ext === '.zip') {
+                                // Check basic single-disk ZIP framing only. Never extract on the host.
+                                const end = media.length - 22;
+                                if (!allowZip || end < 76 || media.readUInt32LE(0) !== 0x04034b50 ||
+                                    media.readUInt32LE(end) !== 0x06054b50 || media.readUInt32LE(end + 4) !== 0 ||
+                                    !media.readUInt16LE(end + 10) || media.readUInt16LE(end + 8) !== media.readUInt16LE(end + 10) ||
+                                    media.readUInt16LE(end + 20) !== 0) return 'Expected a nonempty single-disk ZIP without a comment.';
+                                const central = media.readUInt32LE(end + 16);
+                                if (central < 30 || central + 46 > end || central + media.readUInt32LE(end + 12) !== end ||
+                                    media.readUInt32LE(central) !== 0x02014b50) return 'Invalid ZIP directory.';
+                            } else if (ext === '.png') {
                                 if (media.length < 45 || media.readUInt32BE(0) !== 0x89504e47 || media.readUInt32BE(4) !== 0x0d0a1a0a || media.readUInt32BE(media.length - 8) !== 0x49454e44) return 'No complete PNG returned.';
                             } else {
                                 const boxes = new Set();
