@@ -33,6 +33,30 @@ FISH_REFERENCE_ID=your-fish-audio-reference-id
 ```
 ## Usage
 
+### Native canvas and sound rendering
+
+The bot can call `render_canvas` and `render_sound` from text chat or live calls
+to create PNG and WAV attachments entirely in memory, without source edits,
+shell commands, or restarts. For example, ask “Draw a red warning icon on a
+transparent background” or “Make a two-second rising sci-fi alarm sound.”
+Live calls post the files in the call's text channel; WAVs are not played in voice.
+
+Both tools take an output `name` (without extension) and a `spec_json` string:
+
+- Canvas: `{"width":256,"height":256,"shapes":[{"type":"circle","x":128,"y":128,"radius":100,"color":"#ff0000"}]}`.
+  Supports rectangles, circles, lines and sans-serif text, drawn in order.
+  Omit `background` for transparency. Colors use `#RRGGBB` or `#RRGGBBAA`.
+  Limits: 2048×2048 pixels and 500 shapes.
+- Sound: `{"duration":2,"notes":[{"start":0,"duration":2,"frequency":220,"endFrequency":880,"volume":0.3,"wave":"sine"}]}`.
+  Supports overlapping sine, square, triangle, sawtooth and noise notes with
+  optional pitch sweeps. Output is mono 22050 Hz, 16-bit PCM with short fades
+  and peak normalization. Limits: 30 seconds, 128 notes and 120 seconds of
+  combined note duration.
+
+Specifications are limited to 64 KiB and output files to 8 MiB. These are
+declarative renderers: they do not execute JavaScript or load files or URLs.
+Run renderer checks with `node --test tests/native-renderer.test.cjs`.
+
 ### Live voice tools
 
 Wake-word voice replies and individual `!call` sessions use the chat system prompt
