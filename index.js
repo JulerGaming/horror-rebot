@@ -3963,16 +3963,19 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
                     const review = await message.author.send({
                         content: `Review ${name} before saving. This does not authorize execution. SHA-256: ${hash}`,
                         files: [{ attachment: source, name: name + '.txt' }],
-                        components: [{ type: 1, components: [
-                            { type: 2, style: 3, label: 'Save draft', custom_id: key },
-                            { type: 2, style: 4, label: 'Reject', custom_id: key + '-no' }
-                        ] }]
+                        components: [{
+                            type: 1, components: [
+                                { type: 2, style: 3, label: 'Save draft', custom_id: key },
+                                { type: 2, style: 4, label: 'Reject', custom_id: key + '-no' }
+                            ]
+                        }]
                     });
-                    const choice = await review.awaitMessageComponent({ time: 120000,
+                    const choice = await review.awaitMessageComponent({
+                        time: 120000,
                         filter: i => i.user.id === message.author.id && [key, key + '-no'].includes(i.customId)
                     }).catch(() => null);
                     if (!choice) {
-                        await review.edit({ components: [] }).catch(() => {});
+                        await review.edit({ components: [] }).catch(() => { });
                         return 'Review expired. Nothing saved.';
                     }
                     await choice.update({ components: [] });
@@ -4003,16 +4006,19 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
                             const review = await message.author.send({
                                 content: `Run ${name} once? Review the attached Python first. Blender runs directly on the bot host with access to local files and the network. Only approve trusted, self-contained code.`,
                                 files: [{ attachment: Buffer.from(scene), name: name + '.txt' }],
-                                components: [{ type: 1, components: [
-                                    { type: 2, style: 4, label: 'Run once on host', custom_id: key },
-                                    { type: 2, style: 2, label: 'Cancel', custom_id: key + '-no' }
-                                ] }]
+                                components: [{
+                                    type: 1, components: [
+                                        { type: 2, style: 4, label: 'Run once on host', custom_id: key },
+                                        { type: 2, style: 2, label: 'Cancel', custom_id: key + '-no' }
+                                    ]
+                                }]
                             });
-                            const choice = await review.awaitMessageComponent({ time: 120000,
+                            const choice = await review.awaitMessageComponent({
+                                time: 120000,
                                 filter: i => i.user.id === message.author.id && [key, key + '-no'].includes(i.customId)
                             }).catch(() => null);
                             if (!choice) {
-                                await review.edit({ components: [] }).catch(() => {});
+                                await review.edit({ components: [] }).catch(() => { });
                                 return 'Render approval expired. Nothing executed.';
                             }
                             await choice.update({ components: [] });
@@ -4033,7 +4039,7 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
                                 const child = require('node:child_process').execFile(exe, args, {
                                     cwd: work, env, windowsHide: true, timeout: 300000, maxBuffer: 10 * 1024 * 1024
                                 }, err => resolve(err));
-                                child.stdin.on('error', () => {});
+                                child.stdin.on('error', () => { });
                                 child.stdin.end(scene);
                             });
                             if (error) return error.killed ? 'Blender stopped: time or log limit reached.' : 'Blender failed to render the approved scene.';
@@ -4373,6 +4379,203 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
                 }
                 throw err;
             }
+        },
+        generateImageBuffer: async (args) => {
+            const { prompt, referenceUrls = [], referenceImageBufs = [], size } = args;
+            const { toFile } = require("openai");
+            if (!Array.isArray(referenceImageBufs) || !Array.isArray(referenceUrls)) {
+                throw new Error('Image references must be arrays.');
+            }
+            const bufferFiles = referenceImageBufs.map((value, index) => {
+                let bytes;
+                if (Buffer.isBuffer(value)) {
+                    bytes = value;
+                } else {
+                    if (typeof value !== 'string') throw new Error('Expected an image buffer, screenshot ID or Base64 image.');
+                    if (value.startsWith('screenshot:')) {
+                        if (!screenshotBuffers.has(value)) throw new Error('Unknown screenshot ID. Capture a screenshot in this reply first.');
+                        value = screenshotBuffers.get(value);
+                    }
+                    const encoded = value.replace(/^data:image\/(?:png|jpeg|webp);base64,/i, '').replace(/\s/g, '');
+                    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded) || encoded.length % 4 === 1) {
+                        throw new Error('Invalid Base64 image reference.');
+                    }
+                    bytes = Buffer.from(encoded, 'base64');
+                }
+                let ext;
+                if (bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) ext = 'png';
+                else if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) ext = 'jpg';
+                else if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') ext = 'webp';
+                else throw new Error('Image buffers must contain PNG, JPEG, or WebP data.');
+                return { bytes, name: `buffer-${index}.${ext}`, type: ext === 'jpg' ? 'image/jpeg' : `image/${ext}` };
+            });
+            const userId = message.author.id;
+            const quotaDay = new Date().toISOString().slice(0, 10);
+            let quotaFile;
+
+            const readQuota = () => {
+                if (!fs.existsSync(quotaFile)) return { day: quotaDay, count: 0 };
+                const quota = JSON.parse(fs.readFileSync(quotaFile, "utf8"));
+                if (!quota || typeof quota.day !== "string" ||
+                    !Number.isSafeInteger(quota.count) || quota.count < 0) {
+                    throw new Error("Invalid image quota data; please contact the owner.");
+                }
+                return quota;
+            };
+            const writeQuota = (quota) => {
+                fs.writeFileSync(`${quotaFile}.tmp`, JSON.stringify(quota), "utf8");
+                fs.renameSync(`${quotaFile}.tmp`, quotaFile);
+            };
+
+            // daily limit
+
+            if (userId !== CODE_EDIT_OWNER_ID) {
+                const quotaDir = path.join(__dirname, "image-generation-usage");
+                fs.mkdirSync(quotaDir, { recursive: true });
+                quotaFile = path.join(quotaDir, `${userId}.json`);
+                const saved = readQuota();
+                const quota = saved.day === quotaDay ? saved : { day: quotaDay, count: 0 };
+                if (quota.count >= 5) {
+                    return "Daily image limit reached (5 images per user). Your limit resets at midnight UTC.";
+                }
+                // Reserve synchronously before awaiting, including across channels and DMs.
+                writeQuota({ day: quotaDay, count: quota.count + 1 });
+            }
+
+            try {
+                const openai = new OpenAI(useLocalAi ? {
+                    baseURL: "http://192.168.50.19:5002/v1",
+                    timeout: 1 * 60 * 1000
+                } : {
+                    apiKey: process.env.OPENAI_API_KEY
+                });
+
+                if (!useLocalAi) openai.discordModelChoice = readModelChoice(message.author.id, 'image');
+                // image prompt moderation
+
+                if (userId !== CODE_EDIT_OWNER_ID) {
+                    if (typeof prompt !== "string" || !prompt.trim()) {
+                        throw new Error("An image prompt is required.");
+                    }
+                    let moderation;
+                    try {
+                        moderation = await openai.moderations.create({
+                            model: "omni-moderation-latest",
+                            input: prompt
+                        }, { timeout: 15_000, maxRetries: 0 });
+                    } catch (moderationError) {
+                        throw new Error("Image prompt moderation is unavailable. Please try again later.");
+                    }
+                    const result = moderation.results?.[0];
+                    if (!result || typeof result.flagged !== "boolean") {
+                        throw new Error("Image prompt moderation could not be completed. Please try again later.");
+                    }
+                    if (result.flagged) {
+                        throw new Error("This image prompt was blocked by moderation. Please use a different prompt.");
+                    }
+                }
+
+                // references
+
+                const images = await Promise.all(
+                    referenceUrls.map(async (url, index) => {
+                        const parsed = new URL(url);
+                        if (parsed.protocol !== "https:") {
+                            throw new Error("Reference images must use HTTPS.");
+                        }
+
+                        const response = await fetch(parsed, {
+                            signal: AbortSignal.timeout(30_000)
+                        });
+
+                        if (!response.ok) {
+                            throw new Error(`Could not download reference image ${index + 1}.`);
+                        }
+
+                        const type = response.headers.get("content-type")
+                            ?.split(";")[0].trim();
+
+                        const extensions = {
+                            "image/png": "png",
+                            "image/jpeg": "jpg",
+                            "image/webp": "webp"
+                        };
+
+                        if (!extensions[type]) {
+                            throw new Error("References must be PNG, JPEG, or WebP images.");
+                        }
+
+                        return toFile(
+                            response,
+                            `reference-${index}.${extensions[type]}`,
+                            { type }
+                        );
+                    })
+                );
+
+                for (const { bytes, name, type } of bufferFiles) {
+                    images.push(await toFile(bytes, name, { type }));
+                }
+
+                /** @type {OpenAIClient.ImageEditParams} */
+                const options = {
+                    model: useLocalAi ? "qwen-image-2.1" : "gpt-image-2.6-sunburst",
+                    prompt,
+                    n: 1,
+                    size: `${size.x}x${size.y}`,
+                    output_format: "png"
+                };
+
+                const result = images.length
+                    ? await openai.images.edit({ ...options, image: images })
+                    : await openai.images.generate(options);
+
+                const image = result.data?.[0]?.b64_json;
+                if (!image) {
+                    throw new Error("No image was returned.");
+                }
+
+                // watermark (except owner)
+
+                const { watermarkAIImage } = require('./photo-tools.js');
+                let buffer;
+
+                // Apply the visible sparkle to everyone except the owner.
+                if (userId !== CODE_EDIT_OWNER_ID) {
+                    buffer = await watermarkAIImage(image);
+                } else {
+                    buffer = Buffer.from(image, "base64");
+                }
+
+                return [
+                    {
+                        type: 'input_text',
+                        text: 'Generated image buffer below.'
+                    },
+                    {
+                        type: 'input_text',
+                        text: buffer.toString('base64')
+                    },
+                    {
+                        type: 'input_image',
+                        image_url: `data:image/png;base64,${buffer.toString('base64')}`,
+                        detail: 'auto'
+                    }
+                ];
+            } catch (err) {
+                // Failed generations do not consume a slot. Don't refund a newer day's quota.
+                if (quotaFile) {
+                    try {
+                        const quota = readQuota();
+                        if (quota.day === quotaDay) {
+                            writeQuota({ day: quotaDay, count: Math.max(0, quota.count - 1) });
+                        }
+                    } catch (refundError) {
+                        console.error("Could not refund image quota:", refundError);
+                    }
+                }
+                throw err;
+            }
         }
     };
 
@@ -4526,7 +4729,7 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
                         const open = i.isButton() && i.customId === openId;
                         const submit = i.isModalSubmit() && i.customId === modalId;
                         if (!open && !submit) return false;
-                        const error = content => i.reply({ content, flags: MessageFlags.Ephemeral }).catch(() => {});
+                        const error = content => i.reply({ content, flags: MessageFlags.Ephemeral }).catch(() => { });
                         if (i.user.id !== target) {
                             void error('This question is for someone else. Only they can answer.');
                             return false;
@@ -4584,8 +4787,10 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
                 filter: interaction => {
                     if (!ids.includes(interaction.customId)) return false;
                     if (interaction.user.id === target) return true;
-                    void interaction.reply({ content: 'This question is for someone else. Only they can answer.',
-                        flags: MessageFlags.Ephemeral }).catch(() => {});
+                    void interaction.reply({
+                        content: 'This question is for someone else. Only they can answer.',
+                        flags: MessageFlags.Ephemeral
+                    }).catch(() => { });
                     return false;
                 },
             });
@@ -4632,11 +4837,11 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
             } catch {
                 return { status: 'dm_unavailable' };
             }
-            if (message.guild) await message.reply({ content: 'Check your DMs for the Discord verification button.', allowedMentions: payload.allowedMentions }).catch(() => {});
+            if (message.guild) await message.reply({ content: 'Check your DMs for the Discord verification button.', allowedMentions: payload.allowedMentions }).catch(() => { });
             return { status: await check.result };
         } finally {
             check.cancel();
-            if (prompt) await prompt.delete().catch(() => prompt.edit({ content: 'Verification closed.', components: [] }).catch(() => {}));
+            if (prompt) await prompt.delete().catch(() => prompt.edit({ content: 'Verification closed.', components: [] }).catch(() => { }));
         }
     };
 
@@ -4673,7 +4878,7 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
             return { status: 'unavailable' };
         } finally {
             task?.cancel();
-            if (prompt) await prompt.delete().catch(() => prompt.edit({ content: 'Account check closed.', components: [] }).catch(() => {}));
+            if (prompt) await prompt.delete().catch(() => prompt.edit({ content: 'Account check closed.', components: [] }).catch(() => { }));
         }
     };
 
@@ -5099,6 +5304,23 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
             type: "function",
             name: "generateImage",
             description: "Generates an image using GPT Image v2.5 Flare",
+            strict: true,
+            parameters: {
+                type: "object",
+                properties: {
+                    prompt: { type: "string", description: "A prompt to tell the Image AI" },
+                    referenceUrls: { type: "array", items: { type: "string" }, description: "Image URLs to use as references. Use [] when none." },
+                    referenceImageBufs: { type: "array", items: { type: "string" }, description: "Screenshot IDs returned by view_webpage screenshot in this reply, or Base64 PNG/JPEG/WebP images (raw or data URLs). Prefer screenshot IDs. Use [] when none. These follow referenceUrls in order." },
+                    size: { type: "object", properties: { x: { type: "integer" }, y: { type: "integer" } }, required: ["x", "y"], additionalProperties: false }
+                },
+                required: ["prompt", "referenceUrls", "referenceImageBufs", "size"],
+                additionalProperties: false,
+            },
+        },
+        {
+            type: "function",
+            name: "generateImageBuffer",
+            description: "Generates an image, then gives you the image buffer instead of attaching it to the message",
             strict: true,
             parameters: {
                 type: "object",
