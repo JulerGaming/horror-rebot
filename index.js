@@ -4898,7 +4898,7 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
         const reserved = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
         if (typeof folder !== 'string' || !/^[a-z0-9_-]{1,64}$/i.test(folder) || reserved.test(folder) ||
             !Array.isArray(entries) || !entries.length || entries.length > 32) return 'Use a safe folder name and 1-32 entries.';
-        const { zip, grin, sound } = require('./addon-zip.js');
+        const { zip, sound } = require('./addon-zip.js');
         const result = [], seen = new Set(), presets = new Map();
         let total = 22; // End of central directory
         for (const entry of entries) {
@@ -4910,8 +4910,7 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
             seen.add(name.toLowerCase());
             const ext = name.split('.')[1].toLowerCase();
             let bytes;
-            if ((ext === 'png' && data === '@grin') || (ext === 'wav' && ['@chase', '@kill'].includes(data))) {
-                if (!presets.has(data)) presets.set(data, data === '@grin' ? grin() : sound(data === '@kill'));
+            if ((ext === 'png') || (ext === 'wav' && ['@chase', '@kill'].includes(data))) {
                 bytes = presets.get(data);
             } else if (ext === 'png' || ext === 'wav') {
                 if (data.length > 14000000) return 'Media too large.';
