@@ -57,6 +57,12 @@ Specifications are limited to 64 KiB and output files to 8 MiB. These are
 declarative renderers: they do not execute JavaScript or load files or URLs.
 Run renderer checks with `node --test tests/native-renderer.test.cjs`.
 
+To include generated media directly in `build_addon_zip`, set a PNG entry's
+`data` to `@canvas:` followed by its JSON drawing specification, or a WAV
+entry's `data` to `@sound:` followed by its JSON sound specification. Raw
+base64 PNG/WAV entries and the `@chase`/`@kill` sound presets also work.
+Rendering and packaging happen in memory with the existing 10 MiB ZIP limit.
+
 ### Live voice tools
 
 Wake-word voice replies and individual `!call` sessions use the chat system prompt

@@ -4915,7 +4915,19 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
             seen.add(name.toLowerCase());
             const ext = name.split('.')[1].toLowerCase();
             let bytes;
-            if ((ext === 'png') || (ext === 'wav' && ['@chase', '@kill'].includes(data))) {
+            if ((ext === 'png' && data.startsWith('@canvas:')) || (ext === 'wav' && data.startsWith('@sound:'))) {
+                const raw = data.slice(ext === 'png' ? 8 : 7);
+                if (Buffer.byteLength(raw) > 65536) return 'Render specification too large.';
+                try {
+                    const { renderCanvas, renderSound } = require('./native-renderer.js');
+                    const spec = JSON.parse(raw);
+                    if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return 'Invalid render specification.';
+                    bytes = ext === 'png' ? renderCanvas(spec) : renderSound(spec);
+                } catch (error) {
+                    return `Invalid render specification: ${error.message}`;
+                }
+            } else if (ext === 'wav' && ['@chase', '@kill'].includes(data)) {
+                if (!presets.has(data)) presets.set(data, sound(data === '@kill'));
                 bytes = presets.get(data);
             } else if (ext === 'png' || ext === 'wav') {
                 if (data.length > 14000000) return 'Media too large.';
@@ -4958,7 +4970,7 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
                             type: 'object',
                             properties: {
                                 name: { type: 'string', description: 'Simple basename and one extension: json, lua, txt, png or wav.' },
-                                data: { type: 'string', description: 'Literal UTF-8 text for JSON/Lua/TXT. For PNG use @grin for the transparent GRIN face; for WAV use @chase for a 6s loop or @kill for a 1s screech. Alternatively use raw base64 of an available PNG or WAV.' },
+                                data: { type: 'string', description: 'Literal UTF-8 text for JSON/Lua/TXT. For PNG use @canvas: followed by a JSON drawing specification using the render_canvas format. For WAV use @sound: followed by a JSON sound specification using the render_sound format, or @chase for a 6s loop or @kill for a 1s screech. Render specifications are limited to 64 KiB. Alternatively use raw base64 of an available PNG or WAV.' },
                             },
                             required: ['name', 'data'], additionalProperties: false,
                         },
