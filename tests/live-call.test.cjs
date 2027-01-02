@@ -113,6 +113,14 @@ for (const everyone of [false, true]) test(everyone ? "group call mixes simultan
         assert.equal(session.delegation.responses.tools[0].name, 'package');
         assert.deepEqual(session.delegation.responses.reasoning, everyone ? undefined : { effort: "high" });
         socket.receive("session.started");
+        const textUpdates = [];
+        const captureText = event => { if (event.type === 'session.thinking.append') textUpdates.push(event); };
+        socket.on('sent', captureText);
+        assert.equal(await call.submitText({ id: 'caller' }, 'A text reply'), true);
+        assert.ok(textUpdates[0].content.includes('A text reply'));
+        assert.ok(textUpdates[0].content.includes('Respond aloud'));
+        assert.equal(await call.submitText({ id: 'other' }, 'Other user'), everyone);
+        socket.off('sent', captureText);
         call.push("other", Buffer.alloc(7680, 3));
         assert.deepEqual(Buffer.from((await once(socket, "sent"))[0].audio, "base64"), Buffer.alloc(1920, everyone ? 3 : 0));
         call.push("caller", Buffer.alloc(7680, 1));
@@ -162,9 +170,11 @@ test('speaker-aware group calls submit each transcript with its Discord identity
         socket.emit('message', JSON.stringify({ type: 'session.started' }));
         await call.submitUtterance({ id: 'owner', displayName: 'Owner' }, async () => 'Generate an image');
         await call.submitUtterance({ id: 'friend', displayName: 'Friend' }, async () => 'small talk');
+        await call.submitText({ id: 'friend', displayName: 'Friend' }, 'Text reply');
         assert.deepEqual(turns, [
             { speaker: { id: 'owner', displayName: 'Owner' }, text: 'Generate an image' },
             { speaker: { id: 'friend', displayName: 'Friend' }, text: 'small talk' },
+            { speaker: { id: 'friend', displayName: 'Friend' }, text: 'Text reply' },
         ]);
         assert.ok(socket.sent.some(event => event.type === 'session.commentary.append' && event.content.includes('Handled for owner')));
         assert.ok(!socket.sent.some(event => event.type === 'session.commentary.append' && event.content.includes('small talk')));

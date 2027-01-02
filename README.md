@@ -36,6 +36,11 @@ FISH_REFERENCE_ID=your-fish-audio-reference-id
 ```
 ## Usage
 
+During an active live call, reply to a Bismuth Assistant message in that voice
+channel's text chat to send your text to GPT Live. You must be in the same voice
+channel. Caller-only calls accept the caller's replies; group calls accept replies
+from participants under their own permissions. Mention notifications can be off.
+
 Ask the assistant to generate a video to use `generateVideo` in text chat or
 live calls. It submits a CometAPI task, polls for completion (up to 15 minutes),
 and attaches the MP4. Non-owner users have a separate five-video daily limit
