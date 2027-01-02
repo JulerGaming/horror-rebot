@@ -129,6 +129,30 @@ function startCall({ userId, everyone = false, reasoningEffort, connection, onRe
         speakerQueue = task;
         return task;
     }
+    async function submitText(speaker, text) {
+        if (closed || !ready || controller.signal.aborted) return false;
+        if (!everyone && speaker.id !== userId) return false;
+        if (typeof text !== 'string' || !text.trim()) return false;
+        if (speakerAware) {
+            if (speakerJobs >= 10) return false;
+            await submitUtterance(speaker, async () => text);
+            return true;
+        }
+        // Keep each application update below Live's 500-token append limit.
+        const parts = Array.from(text).reduce((chunks, char, index) => {
+            if (index % 300 === 0) chunks.push('');
+            chunks[chunks.length - 1] += char;
+            return chunks;
+        }, []);
+        for (let index = 0; index < parts.length; index++) {
+            send({ type: 'session.thinking.append', delegation_id: null,
+                content: `Discord text reply from authenticated user ${speaker.id}, part ${index + 1}/${parts.length}: ` +
+                    JSON.stringify(parts[index]) + (index === parts.length - 1
+                        ? '. This completes their message. Respond aloud to it now.'
+                        : '. Wait for the remaining parts before responding.') });
+        }
+        return true;
+    }
     socket.on("open", () => send({
         type: "session.start",
         session: {
@@ -172,6 +196,6 @@ function startCall({ userId, everyone = false, reasoningEffort, connection, onRe
         clearTimeout(shutdown);
         close("disconnected");
     });
-    return { userId, everyone, speakerAware, push, submitUtterance, close, dropSpeaker(id) { pending.delete(id); microphones.delete(id); } };
+    return { userId, everyone, speakerAware, push, submitUtterance, submitText, close, dropSpeaker(id) { pending.delete(id); microphones.delete(id); } };
 }
 module.exports = { startCall, endCallTool, shouldCaptureTranscript };

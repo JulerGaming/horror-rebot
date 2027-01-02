@@ -2348,6 +2348,9 @@ client.on("messageCreate", async (message) => {
 
     // chatgpt mention reply
     // ====== HANDLER ======
+    if (await require('./live-text').routeLiveTextReply(message, {
+        call: liveCalls.get(message.guild?.id), botId: client.user.id,
+    })) return;
     if (
         message.mentions?.has?.(client.user) ||
         message.content.startsWith(`<@!${client.user.id}>`) ||
