@@ -4393,6 +4393,112 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
                 throw err;
             }
         },
+        generateVideo: async (args) => {
+            const { prompt } = args;
+            const userId = message.author.id;
+            const quotaDay = new Date().toISOString().slice(0, 10);
+            let quotaFile;
+
+            const readQuota = () => {
+                if (!fs.existsSync(quotaFile)) return { day: quotaDay, count: 0 };
+                const quota = JSON.parse(fs.readFileSync(quotaFile, "utf8"));
+                if (!quota || typeof quota.day !== "string" ||
+                    !Number.isSafeInteger(quota.count) || quota.count < 0) {
+                    throw new Error("Invalid video quota data; please contact the owner.");
+                }
+                return quota;
+            };
+            const writeQuota = (quota) => {
+                fs.writeFileSync(`${quotaFile}.tmp`, JSON.stringify(quota), "utf8");
+                fs.renameSync(`${quotaFile}.tmp`, quotaFile);
+            };
+
+            // daily limit
+
+            if (userId !== CODE_EDIT_OWNER_ID) {
+                const quotaDir = path.join(__dirname, "video-generation-usage");
+                fs.mkdirSync(quotaDir, { recursive: true });
+                quotaFile = path.join(quotaDir, `${userId}.json`);
+                const saved = readQuota();
+                const quota = saved.day === quotaDay ? saved : { day: quotaDay, count: 0 };
+                if (quota.count >= 5) {
+                    return "Daily video limit reached (5 videos per user). Your limit resets at midnight UTC.";
+                }
+                // Reserve synchronously before awaiting, including across channels and DMs.
+                writeQuota({ day: quotaDay, count: quota.count + 1 });
+            }
+
+            try {
+                const openai = new OpenAI(useLocalAi ? {
+                    baseURL: "http://192.168.50.19:5002/v1",
+                    timeout: 1 * 60 * 1000
+                } : {
+                    apiKey: process.env.OPENAI_API_KEY
+                });
+
+                if (!useLocalAi) openai.discordModelChoice = readModelChoice(message.author.id, 'video');
+                // video prompt moderation
+
+                if (userId !== CODE_EDIT_OWNER_ID) {
+                    if (typeof prompt !== "string" || !prompt.trim()) {
+                        throw new Error("An video prompt is required.");
+                    }
+                    let moderation;
+                    try {
+                        moderation = await openai.moderations.create({
+                            model: "omni-moderation-latest",
+                            input: prompt
+                        }, { timeout: 15_000, maxRetries: 0 });
+                    } catch (moderationError) {
+                        throw new Error("Video prompt moderation is unavailable. Please try again later.");
+                    }
+                    const result = moderation.results?.[0];
+                    if (!result || typeof result.flagged !== "boolean") {
+                        throw new Error("Video prompt moderation could not be completed. Please try again later.");
+                    }
+                    if (result.flagged) {
+                        throw new Error("This video prompt was blocked by moderation. Please use a different prompt.");
+                    }
+                }
+
+                const { generateCometVideo } = require('./comet-video');
+                const video = (await generateCometVideo(prompt)).toString('base64');
+
+                // watermark (except owner)
+
+                const { watermarkAIVideo } = require('./photo-tools.js');
+                let buffer;
+
+                // Apply the visible sparkle to everyone except the owner.
+                if (userId !== CODE_EDIT_OWNER_ID) {
+                    buffer = await watermarkAIVideo(video);
+                } else {
+                    buffer = Buffer.from(video, "base64");
+                }
+
+                // attach video
+
+                files.push({
+                    attachment: buffer,
+                    name: `Bismuth_Assistant_Video_${randomUUID()}.mp4`
+                });
+
+                return 'Generated video attached to the pending reply.';
+            } catch (err) {
+                // Failed generations do not consume a slot. Don't refund a newer day's quota.
+                if (quotaFile) {
+                    try {
+                        const quota = readQuota();
+                        if (quota.day === quotaDay) {
+                            writeQuota({ day: quotaDay, count: Math.max(0, quota.count - 1) });
+                        }
+                    } catch (refundError) {
+                        console.error("Could not refund video quota:", refundError);
+                    }
+                }
+                throw err;
+            }
+        },
         generateImageBuffer: async (args) => {
             const { prompt, referenceUrls = [], referenceImageBufs = [], size } = args;
             const { toFile } = require("openai");
@@ -5413,6 +5519,18 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
         },
         {
             type: "function",
+            name: "generateVideo",
+            description: "Generates a video using CometAPI and attaches the MP4 to the reply. Generation can take several minutes.",
+            strict: true,
+            parameters: {
+                type: "object",
+                properties: { prompt: { type: "string", description: "Describe the video, scene, action, and camera movement." } },
+                required: ["prompt"],
+                additionalProperties: false,
+            },
+        },
+        {
+            type: "function",
             name: "generateImageBuffer",
             description: "Generates an image, then gives you the image buffer instead of attaching it to the message",
             strict: true,
@@ -5492,7 +5610,7 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
     // Keep group calls away from privileged account/server tools. Skill handlers
     // are additionally scoped to the authenticated speaker's own Discord ID.
     const groupTools = new Set(['do_nothing', 'package', 'view_user_info', 'whois_domain_lookup',
-        'read_server_code_lines', 'list_server_files', 'search_server_code', 'view_webpage', 'generateImage',
+        'read_server_code_lines', 'list_server_files', 'search_server_code', 'view_webpage', 'generateImage', 'generateVideo',
         ...skillTools.map(tool => tool.name), ...renderTools.map(tool => tool.name)]);
     const liveToolDefinitions = groupCall ? tools.filter(tool => groupTools.has(tool.name)) : tools;
     let liveToolsExecuted = false;

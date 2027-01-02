@@ -28,10 +28,22 @@ npm install
 ```
 BOT_TOKEN=your-bot-token-here
 FISH_API_KEY=your-fish-audio-api-key
+COMETAPI_KEY=your-comet-api-key
+# Optional video model (must support Comet's /v1/videos API)
+COMET_VIDEO_MODEL=doubao-seedance-2-0
 # Optional: use a specific Fish Audio voice model
 FISH_REFERENCE_ID=your-fish-audio-reference-id
 ```
 ## Usage
+
+Ask the assistant to generate a video to use `generateVideo` in text chat or
+live calls. It submits a CometAPI task, polls for completion (up to 15 minutes),
+and attaches the MP4. Non-owner users have a separate five-video daily limit
+(midnight UTC), prompt moderation, and the existing video watermark. Failed
+generations refund the local quota. Downloads are limited to 25 MiB; Discord's
+upload limit still applies. Configure `COMETAPI_KEY` before use.
+
+API flow: https://apidoc.cometapi.com/guides/webhook-and-polling-for-video-generation
 
 ### Native canvas and sound rendering
 

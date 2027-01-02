@@ -80,7 +80,7 @@ function liveInstructions(instructions, tools = []) {
         'Interruption policy: Listen when interrupted.\nDelegation policy:\nBackend tools available in this session:\n' +
         (capabilities.join('\n') || '- No application tools configured.') + '\n' +
         'Delegate to the backend when a request needs one of these capabilities. These are built-in tools, not saved custom skills; do not search custom skills to find them. ' +
-        'For browsing or image creation, delegate when view_webpage or generateImage is listed. Do not claim a listed capability is unavailable merely because you cannot call it directly from the voice model. ' +
+        'For browsing, image creation, or video creation, delegate when view_webpage, generateImage, or generateVideo is listed. Do not claim a listed capability is unavailable merely because you cannot call it directly from the voice model. ' +
         'Wait for backend results before reporting success or a tool failure. Do not guess results.';
 }
 
