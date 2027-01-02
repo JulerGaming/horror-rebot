@@ -93,7 +93,7 @@ const watermarkAIVideo = async (video) => {
         ]);
 
         const phase = "mod(t,9)";
-        const filter = `[1:v]format=rgba[watermark];[0:v][watermark]overlay=x='if(lt(${phase},3),40,if(lt(${phase},6),main_w-overlay_w-40,40))':y='if(lt(${phase},3),40,if(lt(${phase},6),(main_h-overlay_h)/2,main_h-overlay_h-40))'[output]`;
+        const filter = `[1:v]format=rgba[watermark];[0:v][watermark]overlay=shortest=1:x='if(lt(${phase},3),40,if(lt(${phase},6),main_w-overlay_w-40,40))':y='if(lt(${phase},3),40,if(lt(${phase},6),(main_h-overlay_h)/2,main_h-overlay_h-40))'[output]`;
 
         await new Promise((resolve, reject) => {
             execFile(ffmpegPath, [
