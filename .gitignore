@@ -49,6 +49,7 @@ push.bat
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 # Runtime data
+/video-generation-usage/
 pids
 *.pid
 *.seed

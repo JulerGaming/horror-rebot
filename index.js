@@ -4436,12 +4436,11 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
                     apiKey: process.env.OPENAI_API_KEY
                 });
 
-                if (!useLocalAi) openai.discordModelChoice = readModelChoice(message.author.id, 'video');
                 // video prompt moderation
 
                 if (userId !== CODE_EDIT_OWNER_ID) {
                     if (typeof prompt !== "string" || !prompt.trim()) {
-                        throw new Error("An video prompt is required.");
+                        throw new Error("A video prompt is required.");
                     }
                     let moderation;
                     try {
