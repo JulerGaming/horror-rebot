@@ -4394,7 +4394,7 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
             }
         },
         generateVideo: async (args) => {
-            const { prompt } = args;
+            const { prompt, referenceUrls = [], referenceImageBufs = [], referenceVideoUrls = [] } = args;
             const userId = message.author.id;
             const quotaDay = new Date().toISOString().slice(0, 10);
             let quotaFile;
@@ -4461,7 +4461,9 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
                 }
 
                 const { generateCometVideo } = require('./comet-video');
-                const video = (await generateCometVideo(prompt)).toString('base64');
+                const video = (await generateCometVideo(prompt, {
+                    referenceUrls, referenceImageBufs, referenceVideoUrls, screenshotBuffers,
+                })).toString('base64');
 
                 // watermark (except owner)
 
@@ -5523,8 +5525,13 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
             strict: true,
             parameters: {
                 type: "object",
-                properties: { prompt: { type: "string", description: "Describe the video, scene, action, and camera movement." } },
-                required: ["prompt"],
+                properties: {
+                    prompt: { type: "string", description: "Describe the video, scene, action, and camera movement. Refer to images as @Image1, @Image2 and videos as @Video1 in input order." },
+                    referenceUrls: { type: "array", items: { type: "string" }, description: "Public HTTPS reference image URLs, up to 9 with the default model. Use [] when using image buffers or no images." },
+                    referenceImageBufs: { type: "array", items: { type: "string" }, description: "Screenshot IDs from this reply or Base64 PNG/JPEG/WebP images. Use either these or referenceUrls, never both. Use [] when none." },
+                    referenceVideoUrls: { type: "array", items: { type: "string" }, description: "Public HTTPS MP4 reference URLs, up to 3 with the default model; combined duration 2–15 seconds, total size under 50 MB. Use [] when none." },
+                },
+                required: ["prompt", "referenceUrls", "referenceImageBufs", "referenceVideoUrls"],
                 additionalProperties: false,
             },
         },
@@ -5761,7 +5768,7 @@ async function runChatGptReply(message, { prepareLiveTools = false, groupCall = 
                     console.log(`[ServerFunction][CALL] Unknown function requested: ${item.name} by ${caller} args:`, args);
                     output = JSON.stringify({ ok: false, error: `Unknown function: ${item.name}` });
                 } else {
-                    const logArgs = item.name === 'generateImage' ? { ...args, referenceImageBufs: '[omitted]' } : args;
+                    const logArgs = ['generateImage', 'generateVideo'].includes(item.name) ? { ...args, referenceImageBufs: '[omitted]' } : args;
                     console.log(`[ServerFunction][CALL] ${item.name} invoked by ${caller} (round ${round + 1}) args:`, logArgs);
                     const start = Date.now();
                     try {

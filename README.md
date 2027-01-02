@@ -43,6 +43,14 @@ and attaches the MP4. Non-owner users have a separate five-video daily limit
 generations refund the local quota. Downloads are limited to 25 MiB; Discord's
 upload limit still applies. Configure `COMETAPI_KEY` before use.
 
+Video references: pass public HTTPS image URLs in `referenceUrls`, or PNG/JPEG/WebP
+Base64 images or current-reply screenshot IDs in `referenceImageBufs`. Choose one
+image input format per request. MP4 URLs go in `referenceVideoUrls`. Empty arrays
+keep text-only generation. The default model accepts 9 images and 3 videos;
+reference videos must total 2–15 seconds and less than 50 MB. Mention `@Image1`
+or `@Video1` in the prompt to describe each reference's role. Other configured
+models must support these Comet reference fields and may impose different limits.
+
 API flow: https://apidoc.cometapi.com/guides/webhook-and-polling-for-video-generation
 
 ### Native canvas and sound rendering
